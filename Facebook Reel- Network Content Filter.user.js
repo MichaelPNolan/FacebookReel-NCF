@@ -259,20 +259,29 @@
           a.click();
           URL.revokeObjectURL(url);
         } else if (target.id === 'fr-btn-import') {
-          const json = prompt('Paste your backup JSON configuration here:');
-          if (json) {
-            try {
-              const data = JSON.parse(json);
-              if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
-              if (data.keywords) saveSet('fr_ncf_keywords', new Set(data.keywords));
-              if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
-              if (data.genres) saveObj('fr_ncf_genres', data.genres);
-              alert('Configuration imported successfully! Reloading...');
-              win.location.reload();
-            } catch (e) {
-              flashError('Import failed: Invalid JSON');
-            }
-          }
+          const fileInput = win.document.createElement('input');
+          fileInput.type = 'file';
+          fileInput.accept = '.json';
+          fileInput.onchange = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (readerEvent) => {
+              try {
+                const data = JSON.parse(readerEvent.target.result);
+                if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
+                if (data.keywords) saveSet('fr_ncf_keywords', new Set(data.keywords));
+                if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
+                if (data.genres) saveObj('fr_ncf_genres', data.genres);
+                alert('Configuration imported successfully! Reloading...');
+                win.location.reload();
+              } catch (err) {
+                flashError('Import failed: Invalid JSON file');
+              }
+            };
+            reader.readAsText(file);
+          };
+          fileInput.click();
         }
       };
 
