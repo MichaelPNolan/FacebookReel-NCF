@@ -1,0 +1,134 @@
+{
+  "creators": [
+    "Suggested for you",
+    "Pandemic Debate",
+    "Cole Newman"
+  ],
+  "keywords": [
+    "spam",
+    "advertisement",
+    "promoted"
+  ],
+  "allowed": [
+    "Meta"
+  ],
+  "genres": {
+    "Guitarists": {
+      "blocked": false,
+      "creators": [
+        "See Owner Profile",
+        "wellesmusic",
+        "Mike Dawes",
+        "ANDRE SHINICHI",
+        "Sariola"
+      ]
+    },
+    "Medical": {
+      "blocked": false,
+      "creators": [
+        "Fat Fiction"
+      ]
+    },
+    "Food": {
+      "blocked": true,
+      "creators": [
+        "Emmymade",
+        "Fallow",
+        "Ra Ra 68",
+        "Mazer Lazer",
+        "Latryguy",
+        "Aaron Charles Bedgood"
+      ]
+    },
+    "Nonsense": {
+      "blocked": true,
+      "creators": [
+        "America's Funniest Home Videos",
+        "Travel Man: 48 hrs in",
+        "Streeter & Neisha",
+        "The Best Business Show.",
+        "Cats Flash"
+      ]
+    },
+    "Dance": {
+      "blocked": true,
+      "creators": [
+        "Smac McCreanor",
+        "Aly Corvin"
+      ]
+    },
+    "Dogs": {
+      "blocked": false,
+      "creators": [
+        "Big Guy, Littles World Sanctuary Official",
+        "Hugo The Malamute",
+        "Sunday The Golden Retriever"
+      ]
+    },
+    "Politician_Account": {
+      "blocked": false,
+      "creators": [
+        "Alexandria Ocasio-Cortez",
+        "Senate Budget Committee",
+        "David Pocock"
+      ]
+    },
+    "ComputeAI": {
+      "blocked": false,
+      "creators": [
+        "WholeParent",
+        "Jake Van Clief"
+      ]
+    },
+    "Psychology": {
+      "blocked": false,
+      "creators": [
+        "The Trouble with Sex"
+      ]
+    },
+    "Political_Opine": {
+      "blocked": false,
+      "creators": [
+        "Connie Bonaros MLC",
+        "50501 - 50 States, 50 Protests, 1 Day",
+        "Around The Nation with Jeff Waldorf",
+        "Jackie Green",
+        "Kate for the People",
+        "Mr Global"
+      ]
+    },
+    "Music_Variety": {
+      "blocked": false,
+      "creators": [
+        "Cle Chey",
+        "Eric Benét",
+        "Mari Merenda"
+      ]
+    },
+    "Cooking": {
+      "blocked": true,
+      "creators": [
+        "Chefburcinarda",
+        "Team PoComedy",
+        "Sultan Sofrası",
+        "Nat's What I Reckon"
+      ]
+    },
+    "Build_Craft": {
+      "blocked": false,
+      "creators": [
+        "Emeli Lopez",
+        "SFinBloom",
+        "Lehigh Valley Workshop",
+        "Robin Greenfield"
+      ]
+    },
+    "News": {
+      "blocked": false,
+      "creators": [
+        "Washington Week PBS"
+      ]
+    }
+  },
+  "version": "0.1.15"
+}
