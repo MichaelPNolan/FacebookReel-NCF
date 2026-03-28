@@ -1,0 +1,558 @@
+// ==UserScript==
+// @name        Facebook Reel: Network Content Filter
+// @namespace   UserScript
+// @match       https://www.facebook.com/*
+// @version     0.1.15
+// @license     MIT
+// @author      Michael Nolan guiding Gemini Code Assist
+// @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
+// @run-at      document-start
+// @grant       GM_getValue
+// @grant       GM_setValue
+// @grant       unsafeWindow
+// ==/UserScript==
+
+/*
+  Mission Statement: This script is to help people fight against doomscrolling misinformation, distraction, 
+  inappropriate content or whatever variation is what the user deems helpful to take back their time. 
+  AI can help fight algorithms forced on users when leveraged to generate good software.
+  Code is the architecture of our digital experience; let us build it with intentionality and respect for the human mind.
+*/
+
+(() => {
+  'use strict';
+
+  const win = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;
+
+  // Load filters from localStorage or use defaults
+  const loadSet = (key, defaults) => {
+    try {
+      let data = GM_getValue(key);
+      if (data === undefined) {
+        // Migration from legacy localStorage
+        const legacy = localStorage.getItem(key);
+        if (legacy) {
+          data = JSON.parse(legacy);
+          GM_setValue(key, data);
+        }
+      }
+      if (data) return new Set(data);
+    } catch (e) {
+      console.error(`[FR-NCF] Error loading set ${key}:`, e);
+    }
+    return new Set(defaults);
+  };
+
+  const loadObj = (key, defaults) => {
+    try {
+      let data = GM_getValue(key);
+      if (data === undefined) {
+        // Migration from legacy localStorage
+        const legacy = localStorage.getItem(key);
+        if (legacy) {
+          data = JSON.parse(legacy);
+          GM_setValue(key, data);
+        }
+      }
+      if (data) return data;
+    } catch (e) {
+      console.error(`[FR-NCF] Error loading object ${key}:`, e);
+    }
+    return defaults;
+  };
+
+  const saveSet = (key, set) => GM_setValue(key, [...set]);
+  const saveObj = (key, obj) => GM_setValue(key, obj);
+
+  const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
+  const BLOCKED_KEYWORDS = loadSet('fr_ncf_keywords', ['spam', 'advertisement', 'promoted']);
+  const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
+  const GENRE_DATA = loadObj('fr_ncf_genres', {});
+
+  const saveFilters = () => {
+    saveSet('fr_ncf_creators', BLOCKED_CREATORS);
+    saveSet('fr_ncf_keywords', BLOCKED_KEYWORDS);
+    saveObj('fr_ncf_genres', GENRE_DATA);
+    console.log('[FR-NCF] Filters saved to script storage.');
+  };
+
+  console.log('[FR-NCF] Script Loading...');
+
+  /**
+   * Simulates an ArrowDown key press to move to the next Reel.
+   */
+  const skipToNextReel = () => {
+    const main = document.querySelector('div[role="main"]');
+    
+    // 1. Try to find and click the physical "Next" button if it exists
+    const nextBtn = main?.querySelector('div[aria-label="Next video"], div[aria-label="Next Reel"], div[aria-label="Next"]');
+    if (nextBtn) {
+      nextBtn.click();
+      return;
+    }
+
+    // 2. Kill audio/video immediately while we skip
+    const video = main?.querySelector('video');
+    if (video) {
+      video.muted = true;
+      video.pause();
+    }
+
+    const evObj = {
+      key: 'ArrowDown',
+      keyCode: 40,
+      code: 'ArrowDown',
+      which: 40,
+      bubbles: true,
+      cancelable: true,
+      view: win
+    };
+
+    // 3. Dispatch to both the window and the focused element for maximum compatibility
+    (win.document.activeElement || win.document.body).dispatchEvent(new KeyboardEvent('keydown', evObj));
+    win.dispatchEvent(new KeyboardEvent('keydown', evObj));
+    
+    // 4. Fallback: Scroll the container directly
+    if (main) {
+      main.scrollBy({ top: win.innerHeight, behavior: 'smooth' });
+    }
+  };
+
+  // Debug stats tracker for the UI overlay
+  const STATS = {
+    total: 0,
+    blocked: 0,
+    error: '',
+    requests: 0,
+    lastBlockedCreator: 'None',
+    lastSkippedCreator: '', // Prevent skip loops
+    currentVideoSrc: '', // Track unique video identity
+    log: [] // Store recent block/skip events
+  };
+
+  const addToLog = (name, reason) => {
+    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    STATS.log.unshift(`[${timestamp}] ${name} (${reason})`);
+    if (STATS.log.length > 5) STATS.log.pop();
+    updateUI();
+  };
+
+  /**
+   * Scrapes the DOM to find the creator name of the currently visible Reel.
+   */
+  const getCurrentCreatorFromDOM = () => {
+    const main = document.querySelector('div[role="main"]');
+    if (!main) return null;
+
+    // Targeted link selection to avoid generic FB interface labels
+    const links = main.querySelectorAll('a[role="link"][href*="/reels/"], a[role="link"][href*="/profile.php"], a[role="link"][href*="instagram.com"]');
+    for (const link of links) {
+      const text = (link.innerText || link.textContent || '').trim();
+      
+      // Filter out generic UI strings
+      const isGeneric = ['See Owner Profile', 'Profile picture', 'Follow', 'Suggested', 'Sponsored'].some(s => text.includes(s));
+
+      if (text && text.length > 2 && !isGeneric) {
+        // Clean "Instagram · Name" or "Name · Follow"
+        const cleaned = text.split('·').pop().trim();
+        if (cleaned && cleaned !== 'Follow' && cleaned.length < 60) return cleaned;
+      }
+    }
+    return null;
+  };
+
+  // Create/Update the on-screen debug indicator
+  const updateUI = () => {
+    let ui = document.getElementById('fr-ncf-overlay');
+    if (!ui) {
+      ui = document.createElement('div');
+      ui.id = 'fr-ncf-overlay';
+      
+      // Container style
+      Object.assign(ui.style, {
+        position: 'fixed',
+        bottom: '100px',
+        left: '20px',
+        backgroundColor: 'rgba(15, 15, 15, 0.95)',
+        color: '#00ff41',
+        padding: '10px 15px',
+        borderRadius: '6px',
+        fontSize: '11px',
+        zIndex: '2147483647',
+        pointerEvents: 'auto', // Enable interaction for buttons
+        fontFamily: 'monospace',
+        border: '1px solid #00ff41',
+        boxShadow: '0 0 15px rgba(0, 255, 65, 0.3)',
+        maxHeight: 'calc(100vh - 150px)',
+        overflowY: 'auto'
+      });
+
+      ui.onclick = (e) => {
+        const target = e.target.closest('button');
+        if (!target) return;
+        
+        const currentCreator = getCurrentCreatorFromDOM();
+
+        if (target.id === 'fr-btn-block-user') {
+          if (currentCreator && confirm(`Block creator: "${currentCreator}"?`)) {
+            BLOCKED_CREATORS.add(currentCreator);
+            saveFilters();
+            STATS.blocked++;
+            STATS.lastBlockedCreator = currentCreator;
+            updateUI();
+            skipToNextReel();
+          } else if (!currentCreator) {
+            flashError('No creator detected!');
+          }
+        } else if (target.id === 'fr-btn-new-genre') {
+          const name = prompt('New Genre Name (e.g. Comedy, Tech):');
+          if (name && !GENRE_DATA[name]) {
+            GENRE_DATA[name] = { blocked: false, creators: [] };
+            saveFilters();
+            updateUI();
+          }
+        } else if (target.id === 'fr-btn-add-kw') {
+          const kw = prompt('Add keyword to block:');
+          if (kw) {
+            BLOCKED_KEYWORDS.add(kw.toLowerCase());
+            saveFilters();
+          }
+        } else if (target.classList.contains('fr-genre-tag')) {
+          // Toggle Logic: Add if missing, remove if present
+          const gName = target.getAttribute('data-name');
+          if (currentCreator) {
+            const index = GENRE_DATA[gName].creators.indexOf(currentCreator);
+            // Color Toggling: If exists, remove. If not, add.
+            if (index > -1) {
+              GENRE_DATA[gName].creators.splice(index, 1);
+            } else {
+              GENRE_DATA[gName].creators.push(currentCreator);
+            }
+            saveFilters();
+            updateUI(); // Immediate visual feedback
+          } else if (!currentCreator) {
+            flashError('No creator detected!');
+          }
+        } else if (target.classList.contains('fr-kw-remove')) {
+          const kw = target.getAttribute('data-kw');
+          BLOCKED_KEYWORDS.delete(kw);
+          saveFilters();
+          updateUI();
+        } else if (target.classList.contains('fr-genre-toggle')) {
+          const gName = target.getAttribute('data-name');
+          GENRE_DATA[gName].blocked = !GENRE_DATA[gName].blocked;
+          saveFilters();
+          updateUI();
+        } else if (target.id === 'fr-btn-export') {
+          const config = {
+            creators: [...BLOCKED_CREATORS],
+            keywords: [...BLOCKED_KEYWORDS],
+            allowed: [...ALLOWED_CREATORS],
+            genres: GENRE_DATA,
+            version: '0.1.15'
+          };
+          const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = win.document.createElement('a');
+          a.href = url;
+          a.download = `fb_reels_filter_backup_${new Date().toISOString().split('T')[0]}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+        } else if (target.id === 'fr-btn-import') {
+          const json = prompt('Paste your backup JSON configuration here:');
+          if (json) {
+            try {
+              const data = JSON.parse(json);
+              if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
+              if (data.keywords) saveSet('fr_ncf_keywords', new Set(data.keywords));
+              if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
+              if (data.genres) saveObj('fr_ncf_genres', data.genres);
+              alert('Configuration imported successfully! Reloading...');
+              win.location.reload();
+            } catch (e) {
+              flashError('Import failed: Invalid JSON');
+            }
+          }
+        }
+      };
+
+      (document.body || win.document.documentElement).appendChild(ui);
+    }
+
+    const flashError = (msg) => {
+      STATS.error = msg;
+      updateUI();
+      setTimeout(() => { STATS.error = ''; updateUI(); }, 2000);
+    };
+
+    const btnStyle = 'background:#222; color:#0f4; border:1px solid #0f4; cursor:pointer; margin:2px; padding:2px 5px; font-size:10px;';
+    const genreBtnBase = 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
+
+    const currentCreator = getCurrentCreatorFromDOM();
+    let genreHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px;"><strong>GENRES:</strong></div>';
+    for (const name in GENRE_DATA) {
+      const g = GENRE_DATA[name];
+      const isMatch = currentCreator && g.creators.includes(currentCreator);
+      const color = isMatch ? '#2196F3' : (g.blocked ? '#ff4141' : '#00ff41');
+      const count = g.creators ? g.creators.length : 0;
+
+      genreHtml += `
+        <div style="display:flex; align-items:center; margin-top:2px;">
+          <button class="fr-genre-tag" data-name="${name}" title="Assign current creator" style="${genreBtnBase} background:#111; color:${color}; border-color:${color}; flex-grow:1;">+ ${name} (${count})</button>
+          <button class="fr-genre-toggle" data-name="${name}" style="${genreBtnBase} background:${g.blocked ? '#411' : '#111'}; color:${color}; border-color:${color};">${g.blocked ? 'BLOCKED' : 'BLOCK'}</button>
+        </div>
+      `;
+    }
+
+    let kwHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px;"><strong>KEYWORDS:</strong></div>';
+    BLOCKED_KEYWORDS.forEach(kw => {
+      kwHtml += `
+        <div style="display:flex; align-items:center; margin-top:2px;">
+          <span style="flex-grow:1; font-size:9px; color:#ff4141; padding:2px; overflow:hidden; text-overflow:ellipsis;">${kw}</span>
+          <button class="fr-kw-remove" data-kw="${kw}" style="${btnStyle} color:#ff4141; border-color:#411;">DEL</button>
+        </div>
+      `;
+    });
+
+    let logHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; color:#aaa;"><strong>ACTIVITY LOG:</strong></div>';
+    STATS.log.forEach(entry => {
+      logHtml += `<div style="font-size:9px; color:#ff4141; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${entry}</div>`;
+    });
+    
+    ui.innerHTML = `
+      <div style="margin-bottom:5px;"><strong>[FR-NCF ACTIVE]</strong></div>
+      REQS: ${STATS.requests} | SEEN: ${STATS.total} | BLKD: ${STATS.blocked} 
+      <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
+      CURR: <span style="color:#2196F3">${currentCreator || '<span style="color:gray">Not Detected</span>'}</span> | LAST: <span style="color:#ff4141">${STATS.lastBlockedCreator}</span><br>
+      <button id="fr-btn-block-user" style="${btnStyle}">Block Current</button>
+      <button id="fr-btn-new-genre" style="${btnStyle}">+ Genre</button>
+      <button id="fr-btn-add-kw" style="${btnStyle}">+ Keyword</button>
+      <button id="fr-btn-export" style="${btnStyle}" title="Download configuration">Export</button>
+      <button id="fr-btn-import" style="${btnStyle}" title="Paste configuration JSON">Import</button>
+      ${genreHtml}
+      ${kwHtml}
+      ${logHtml}
+    `;
+
+    // Toggle visibility based on whether we are on a Reels page
+    ui.style.display = (win.location.href.includes('reel') ? 'block' : 'none');
+  };
+
+  /**
+   * Deeply scans an object for Reel/Video nodes and filters them.
+   */
+  const processDataNode = (obj) => {
+    if (!obj || typeof obj !== 'object') return obj;
+
+    // If this is an edge/node structure (common in FB GraphQL), recurse into the node
+    if (obj.node && typeof obj.node === 'object') {
+      obj.node = processDataNode(obj.node);
+      return obj.node === null ? null : obj;
+    }
+
+    // Expanded list of Typenames FB uses for Reel/Video content
+    const isReel = (
+      obj.__typename === 'Reel' || 
+      obj.__typename === 'Video' || 
+      obj.__typename === 'ShortFormVideoContext' ||
+      obj.__typename === 'FBShortsReel' ||
+      obj.video_id !== undefined ||
+      obj.is_reel === true
+    );
+    
+    if (isReel) {
+      STATS.total++; // Increment count of processed reel data nodes
+      // Try several common GraphQL paths for creator names
+      const creatorName = obj.owner?.name || obj.author?.name || obj.video_owner?.name || obj.owner?.id || '';
+      const description = (obj.exploration_description || obj.overlay_text || obj.message?.text || '').toLowerCase();
+      
+      if (ALLOWED_CREATORS.has(creatorName)) return obj;
+
+      // Check if creator is in a blocked genre
+      const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
+
+      // Check against blocklists
+      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || 
+                         isInBlockedGenre ||
+                         [...BLOCKED_KEYWORDS].some(keyword => description.includes(keyword.toLowerCase()));
+
+      if (shouldBlock) {
+        STATS.blocked++;
+        STATS.lastBlockedCreator = creatorName || 'Unknown';
+        const reason = BLOCKED_CREATORS.has(creatorName) ? 'Creator' : 
+                       isInBlockedGenre ? 'Genre' : 'Keyword';
+        addToLog(creatorName || 'Unknown', `NET:${reason}`);
+        
+        console.log(`[FR-NCF] Filtered Reel from: ${creatorName}`);
+        return null; // Nullifying the entry prevents the UI from rendering it
+      }
+    }
+
+    // Recursively process arrays (e.g., lists of Reels)
+    if (Array.isArray(obj)) {
+      return obj.map(processDataNode).filter(item => item !== null);
+    }
+
+    // Recursively process nested objects
+    for (const key in obj) {
+      if (Object.prototype.hasOwnProperty.call(obj, key)) {
+        obj[key] = processDataNode(obj[key]);
+      }
+    }
+
+    return obj;
+  };
+
+  /**
+   * Helper to process raw string responses (handles FB's JSON prefix)
+   */
+  const filterRawResponse = (text) => {
+    try {
+      const jsonStart = text.indexOf('{');
+      if (jsonStart === -1) return text;
+
+      const prefix = text.substring(0, jsonStart);
+      const jsonChunks = text.substring(jsonStart).split('\n').filter(line => line.trim());
+
+      const filteredChunks = jsonChunks.map(chunk => {
+        try {
+          const data = JSON.parse(chunk);
+          const filteredData = processDataNode(data);
+          updateUI(); // Update UI whenever data is processed
+          return filteredData ? JSON.stringify(filteredData) : null;
+        } catch (e) {
+          return chunk;
+        }
+      }).filter(c => c !== null);
+
+      return prefix + filteredChunks.join('\n');
+    } catch (err) {
+      return text;
+    }
+  };
+
+  /**
+   * Intercepts XMLHttpRequest (XHR)
+   */
+  const interceptXHR = () => {
+    const send = win.XMLHttpRequest.prototype.send;
+    const open = win.XMLHttpRequest.prototype.open;
+
+    win.XMLHttpRequest.prototype.open = function(method, url) {
+      this._url = url;
+      return open.apply(this, arguments);
+    };
+
+    win.XMLHttpRequest.prototype.send = function() {
+      // XHR modification is extremely limited in modern browsers for responseText.
+      // We rely primarily on Fetch, but monitor XHR for debug.
+      return send.apply(this, arguments);
+    };
+  };
+
+  /**
+   * Intercepts the fetch API
+   */
+  const interceptFetch = () => {
+    const originalFetch = win.fetch;
+    win.fetch = async (...args) => {
+      const url = typeof args[0] === 'string' ? args[0] : args[0].url;
+
+      if (!url || !url.includes('/api/graphql/')) {
+        return originalFetch(...args);
+      }
+
+      STATS.requests++;
+      updateUI();
+
+      const response = await originalFetch(...args);
+      
+      if (url.includes('/api/graphql/')) {
+        const clone = response.clone(); 
+        return clone.text().then(text => {
+          const newBody = filterRawResponse(text);
+          
+          // If lengths differ, we know we removed something
+          if (newBody.length !== text.length) {
+            console.log('[FR-NCF] Successfully filtered content from GraphQL response.');
+            
+            // Create a new response with the filtered body
+            // We copy headers to maintain original response characteristics
+            const modifiedResponse = new Response(newBody, {
+              status: response.status,
+              statusText: response.statusText,
+              headers: response.headers
+            });
+
+            // Define the url property because the constructor doesn't set it
+            Object.defineProperty(modifiedResponse, 'url', { value: response.url });
+            
+            return modifiedResponse;
+          }
+          
+          return response;
+        }).catch(err => {
+          console.error('[FR-NCF] Fetch processing error:', err);
+          return response;
+        });
+      }
+
+      return response;
+    };
+  };
+
+  interceptFetch();
+  interceptXHR();
+
+  // Startup Audit
+  console.log(`[FR-NCF] Persistence Audit: ${BLOCKED_CREATORS.size} blocked creators, ${BLOCKED_KEYWORDS.size} keywords, ${Object.keys(GENRE_DATA).length} genres loaded.`);
+
+  /**
+   * Logic to check the current Reel and skip if necessary
+   */
+  const checkAndEnforceSkip = () => {
+    const main = document.querySelector('div[role="main"]');
+    const video = main?.querySelector('video');
+    
+    // Use video src to detect when a new video has actually loaded
+    if (video && video.src !== STATS.currentVideoSrc) {
+      STATS.currentVideoSrc = video.src;
+      updateUI();
+    }
+
+    const currentCreator = getCurrentCreatorFromDOM();
+    if (win.location.href.includes('reel') && currentCreator && currentCreator !== STATS.lastSkippedCreator) {
+      const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
+      const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
+      
+      // Check current reel description for keywords
+      const description = (main?.innerText || '').toLowerCase();
+      const isKeywordMatch = [...BLOCKED_KEYWORDS].some(kw => description.includes(kw.toLowerCase()));
+
+      if (isInBlockedGenre || isBlockedDirectly || isKeywordMatch) {
+        STATS.lastSkippedCreator = currentCreator;
+        STATS.blocked++;
+        STATS.lastBlockedCreator = currentCreator;
+        const reason = isBlockedDirectly ? 'Creator' : 
+                       isInBlockedGenre ? 'Genre' : 'Keyword';
+        addToLog(currentCreator, `DOM:${reason}`);
+        
+        skipToNextReel();
+      }
+    }
+  };
+
+  // Use MutationObserver for near-instant detection when the DOM changes
+  const observer = new MutationObserver(checkAndEnforceSkip);
+  observer.observe(document, { subtree: true, childList: true });
+
+  // Backup loop for UI updates and periodic checks
+  setInterval(() => {
+    updateUI();
+    if (win.location.href.includes('reel')) {
+      checkAndEnforceSkip();
+    }
+  }, 500);
+
+  console.log('[FR-NCF] Initialized.');
+})();
