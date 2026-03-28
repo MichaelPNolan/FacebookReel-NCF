@@ -2,9 +2,9 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.1.15
+// @version     0.1.17
 // @license     MIT
-// @author      Michael Nolan guiding Gemini Code Assist
+// @author      Michael Nolan & Gemini Code Assist (v0.1.18)
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
 // @run-at      document-start
 // @grant       GM_getValue
@@ -82,20 +82,32 @@
    * Simulates an ArrowDown key press to move to the next Reel.
    */
   const skipToNextReel = () => {
-    const main = document.querySelector('div[role="main"]');
-    
-    // 1. Try to find and click the physical "Next" button if it exists
-    const nextBtn = main?.querySelector('div[aria-label="Next video"], div[aria-label="Next Reel"], div[aria-label="Next"]');
-    if (nextBtn) {
-      nextBtn.click();
-      return;
-    }
+    if (STATS.isSkipping) return;
+    STATS.isSkipping = true;
+    // Cooldown to allow the skip animation to finish before allowing another check
+    setTimeout(() => { STATS.isSkipping = false; }, 1200);
 
-    // 2. Kill audio/video immediately while we skip
-    const video = main?.querySelector('video');
-    if (video) {
-      video.muted = true;
-      video.pause();
+    const scrollContainer = document.querySelector('div[role="main"] div[tabindex="0"]') || 
+                            document.querySelector('div[role="main"] div[style*="overflow-y: scroll"]') ||
+                            document.querySelector('div[role="main"]');
+    
+    // 1. Aggressively kill ALL media (Audio + Video) immediately
+    document.querySelectorAll('video, audio').forEach(m => {
+      m.muted = true;
+      m.volume = 0;
+      m.pause();
+      m.style.setProperty('opacity', '0', 'important'); // Hide but keep for DOM detection
+      m.src = ""; 
+      m.removeAttribute('src'); // Force drop the buffer
+      m.load();
+    });
+
+    // 2. Strategy Alternation: Use button on first try, skip to force-methods on retries
+    const nextBtn = document.querySelector('div[aria-label*="Next"], div[aria-label*="next"], [data-testid*="next_video"], [aria-label="Next video"]');
+    if (STATS.skipAttemptCount === 0 && nextBtn) {
+      nextBtn.click();
+      console.log('[FR-NCF] Attempting skip via Next Button');
+      return; // Stop here if button click worked to avoid double-skip
     }
 
     const evObj = {
@@ -108,13 +120,18 @@
       view: win
     };
 
-    // 3. Dispatch to both the window and the focused element for maximum compatibility
-    (win.document.activeElement || win.document.body).dispatchEvent(new KeyboardEvent('keydown', evObj));
-    win.dispatchEvent(new KeyboardEvent('keydown', evObj));
+    // 3. Dispatch keyboard event specifically to the target container.
+    // If we're retrying (skipAttemptCount > 0), we use both keyboard and scroll.
+    if (scrollContainer) scrollContainer.focus();
+    const target = scrollContainer || win.document.activeElement || win.document.body;
+    target.dispatchEvent(new KeyboardEvent('keydown', evObj));
     
-    // 4. Fallback: Scroll the container directly
-    if (main) {
-      main.scrollBy({ top: win.innerHeight, behavior: 'smooth' });
+    // 4. Forceful Fallback: Scroll the container directly if keyboard fails or on retry
+    if (scrollContainer && (STATS.skipAttemptCount > 0 || !nextBtn)) {
+      console.log(`[FR-NCF] Forcing skip (Attempt: ${STATS.skipAttemptCount})`);
+      // Increase scroll distance slightly on retries to ensure we trigger the next snap point
+      const distance = (win.innerHeight || 900) * (STATS.skipAttemptCount > 0 ? 1.1 : 1);
+      scrollContainer.scrollBy({ top: distance, behavior: 'instant' });
     }
   };
 
@@ -126,8 +143,13 @@
     requests: 0,
     lastBlockedCreator: 'None',
     lastSkippedCreator: '', // Prevent skip loops
+    skipAttemptCount: 0, // Track consecutive failures to skip same content
+    isSkipping: false, // State lock to prevent double-skips
+    lastSkipTime: 0, // Track when we last attempted a skip
     currentVideoSrc: '', // Track unique video identity
-    log: [] // Store recent block/skip events
+    log: [], // Store recent block/skip events
+    isMenuOpen: false, // Toggle state for the hamburger menu
+    isMinimized: false // Toggle state for HUD minimization
   };
 
   const addToLog = (name, reason) => {
@@ -142,18 +164,22 @@
    */
   const getCurrentCreatorFromDOM = () => {
     const main = document.querySelector('div[role="main"]');
-    if (!main) return null;
+    // Find the currently active/visible reel container based on video position
+    const activeReel = Array.from(document.querySelectorAll('div[role="main"] video'))
+      .find(v => {
+        const rect = v.getBoundingClientRect();
+        return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+      })?.closest('div[role="main"] > div > div') || main;
 
-    // Targeted link selection to avoid generic FB interface labels
-    const links = main.querySelectorAll('a[role="link"][href*="/reels/"], a[role="link"][href*="/profile.php"], a[role="link"][href*="instagram.com"]');
+    if (!activeReel) return null;
+
+    if (activeReel.innerText.includes('Suggested for you')) return 'Suggested for you';
+
+    const links = activeReel.querySelectorAll('a[role="link"][href*="/reels/"], a[role="link"][href*="/profile.php"], a[role="link"][href*="instagram.com"]');
     for (const link of links) {
       const text = (link.innerText || link.textContent || '').trim();
-      
-      // Filter out generic UI strings
       const isGeneric = ['See Owner Profile', 'Profile picture', 'Follow', 'Suggested', 'Sponsored'].some(s => text.includes(s));
-
       if (text && text.length > 2 && !isGeneric) {
-        // Clean "Instagram · Name" or "Name · Follow"
         const cleaned = text.split('·').pop().trim();
         if (cleaned && cleaned !== 'Follow' && cleaned.length < 60) return cleaned;
       }
@@ -174,6 +200,7 @@
         bottom: '100px',
         left: '20px',
         backgroundColor: 'rgba(15, 15, 15, 0.95)',
+        opacity: '0.6',
         color: '#00ff41',
         padding: '10px 15px',
         borderRadius: '6px',
@@ -193,7 +220,13 @@
         
         const currentCreator = getCurrentCreatorFromDOM();
 
-        if (target.id === 'fr-btn-block-user') {
+        if (target.id === 'fr-btn-menu-toggle') {
+          STATS.isMenuOpen = !STATS.isMenuOpen;
+          updateUI();
+        } else if (target.id === 'fr-btn-minimize') {
+          STATS.isMinimized = !STATS.isMinimized;
+          updateUI();
+        } else if (target.id === 'fr-btn-block-user') {
           if (currentCreator && confirm(`Block creator: "${currentCreator}"?`)) {
             BLOCKED_CREATORS.add(currentCreator);
             saveFilters();
@@ -249,7 +282,7 @@
             keywords: [...BLOCKED_KEYWORDS],
             allowed: [...ALLOWED_CREATORS],
             genres: GENRE_DATA,
-            version: '0.1.15'
+            version: '0.1.18'
           };
           const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
@@ -294,10 +327,29 @@
       setTimeout(() => { STATS.error = ''; updateUI(); }, 2000);
     };
 
+    // Dynamic HUD positioning and size based on minimization state
+    Object.assign(ui.style, {
+      bottom: STATS.isMinimized ? '20px' : '100px',
+      width: STATS.isMinimized ? '180px' : 'auto',
+      maxHeight: STATS.isMinimized ? 'none' : 'calc(100vh - 150px)',
+      overflowY: STATS.isMinimized ? 'hidden' : 'auto'
+    });
+
     const btnStyle = 'background:#222; color:#0f4; border:1px solid #0f4; cursor:pointer; margin:2px; padding:2px 5px; font-size:10px;';
     const genreBtnBase = 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
 
     const currentCreator = getCurrentCreatorFromDOM();
+
+    if (STATS.isMinimized) {
+      ui.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong style="font-size:10px;">[FR-NCF ACTIVE]</strong>
+          <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:14px; padding:0 5px;" title="Restore">□</button>
+        </div>
+        <div style="font-size:9px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+          BLKD: ${STATS.blocked} | CURR: ${currentCreator || 'None'}
+        </div>`;
+    } else {
     let genreHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px;"><strong>GENRES:</strong></div>';
     for (const name in GENRE_DATA) {
       const g = GENRE_DATA[name];
@@ -329,19 +381,32 @@
     });
     
     ui.innerHTML = `
-      <div style="margin-bottom:5px;"><strong>[FR-NCF ACTIVE]</strong></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+        <strong>[FR-NCF ACTIVE]</strong>
+        <div>
+          <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Minimize">_</button>
+          <button id="fr-btn-menu-toggle" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;">☰</button>
+        </div>
+      </div>
+
+      <div id="fr-menu-dropdown" style="display:${STATS.isMenuOpen ? 'flex' : 'none'}; flex-direction:column; gap:2px; margin-bottom:8px; padding:5px; border:1px border-style:solid none; border-color:#333;">
+        <button id="fr-btn-new-genre" style="${btnStyle}">+ New Genre</button>
+        <button id="fr-btn-add-kw" style="${btnStyle}">+ Add Keyword</button>
+        <div style="display:flex; gap:2px;">
+          <button id="fr-btn-export" style="${btnStyle} flex:1;" title="Download configuration">Export JSON</button>
+          <button id="fr-btn-import" style="${btnStyle} flex:1;" title="Paste configuration JSON">Import JSON</button>
+        </div>
+      </div>
+
       REQS: ${STATS.requests} | SEEN: ${STATS.total} | BLKD: ${STATS.blocked} 
       <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
       CURR: <span style="color:#2196F3">${currentCreator || '<span style="color:gray">Not Detected</span>'}</span> | LAST: <span style="color:#ff4141">${STATS.lastBlockedCreator}</span><br>
       <button id="fr-btn-block-user" style="${btnStyle}">Block Current</button>
-      <button id="fr-btn-new-genre" style="${btnStyle}">+ Genre</button>
-      <button id="fr-btn-add-kw" style="${btnStyle}">+ Keyword</button>
-      <button id="fr-btn-export" style="${btnStyle}" title="Download configuration">Export</button>
-      <button id="fr-btn-import" style="${btnStyle}" title="Paste configuration JSON">Import</button>
       ${genreHtml}
       ${kwHtml}
       ${logHtml}
     `;
+    }
 
     // Toggle visibility based on whether we are on a Reels page
     ui.style.display = (win.location.href.includes('reel') ? 'block' : 'none');
@@ -372,7 +437,11 @@
     if (isReel) {
       STATS.total++; // Increment count of processed reel data nodes
       // Try several common GraphQL paths for creator names
-      const creatorName = obj.owner?.name || obj.author?.name || obj.video_owner?.name || obj.owner?.id || '';
+      const creatorName = (
+        obj.owner?.name || obj.author?.name || obj.video_owner?.name || 
+        obj.owner?.display_name || obj.user?.name || obj.owner?.id || 
+        obj.persona?.name || ''
+      ).trim();
       const description = (obj.exploration_description || obj.overlay_text || obj.message?.text || '').toLowerCase();
       
       if (ALLOWED_CREATORS.has(creatorName)) return obj;
@@ -520,33 +589,52 @@
    * Logic to check the current Reel and skip if necessary
    */
   const checkAndEnforceSkip = () => {
+    if (STATS.isSkipping) return;
+
     const main = document.querySelector('div[role="main"]');
     const video = main?.querySelector('video');
     
     // Use video src to detect when a new video has actually loaded
     if (video && video.src !== STATS.currentVideoSrc) {
       STATS.currentVideoSrc = video.src;
+      STATS.skipAttemptCount = 0; // Reset attempts when content successfully changes
       updateUI();
     }
 
+    // Find the active reel container again for localized keyword check
+    const activeReel = Array.from(document.querySelectorAll('div[role="main"] video'))
+      .find(v => {
+        const rect = v.getBoundingClientRect();
+        return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+      })?.closest('div[role="main"] > div > div');
+
     const currentCreator = getCurrentCreatorFromDOM();
-    if (win.location.href.includes('reel') && currentCreator && currentCreator !== STATS.lastSkippedCreator) {
+    if (win.location.href.includes('reel') && currentCreator) {
       const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
       const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
       
-      // Check current reel description for keywords
-      const description = (main?.innerText || '').toLowerCase();
+      // Check keywords ONLY within the active reel to avoid false positives from preloaded reels
+      const description = (activeReel?.innerText || '').toLowerCase();
       const isKeywordMatch = [...BLOCKED_KEYWORDS].some(kw => description.includes(kw.toLowerCase()));
 
-      if (isInBlockedGenre || isBlockedDirectly || isKeywordMatch) {
-        STATS.lastSkippedCreator = currentCreator;
-        STATS.blocked++;
-        STATS.lastBlockedCreator = currentCreator;
-        const reason = isBlockedDirectly ? 'Creator' : 
-                       isInBlockedGenre ? 'Genre' : 'Keyword';
-        addToLog(currentCreator, `DOM:${reason}`);
-        
-        skipToNextReel();
+      if (isBlockedDirectly || isInBlockedGenre || isKeywordMatch) {
+        const now = Date.now();
+        const isSameCreator = currentCreator === STATS.lastSkippedCreator;
+
+        // Allow retry if skip failed (stuck on same creator for > 2 seconds)
+        if (!isSameCreator || (now - STATS.lastSkipTime > 2000)) {
+          if (isSameCreator) STATS.skipAttemptCount++;
+          
+          STATS.lastSkippedCreator = currentCreator;
+          STATS.lastSkipTime = now;
+          STATS.blocked++;
+          STATS.lastBlockedCreator = currentCreator;
+          const reason = isBlockedDirectly ? 'Creator' : 
+                         isInBlockedGenre ? 'Genre' : 'Keyword';
+          addToLog(currentCreator, isSameCreator ? `RETRY:${STATS.skipAttemptCount}` : `DOM:${reason}`);
+          
+          skipToNextReel();
+        }
       }
     }
   };
@@ -555,12 +643,9 @@
   const observer = new MutationObserver(checkAndEnforceSkip);
   observer.observe(document, { subtree: true, childList: true });
 
-  // Backup loop for UI updates and periodic checks
+  // UI update loop (logic checks are now handled primarily by MutationObserver)
   setInterval(() => {
     updateUI();
-    if (win.location.href.includes('reel')) {
-      checkAndEnforceSkip();
-    }
   }, 500);
 
   console.log('[FR-NCF] Initialized.');
