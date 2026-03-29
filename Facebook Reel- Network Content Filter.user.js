@@ -2,9 +2,9 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.1.17
+// @version     0.1.19
 // @license     MIT
-// @author      Michael Nolan & Gemini Code Assist (v0.1.18)
+// @author      Michael Nolan & Gemini Code Assist
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
 // @run-at      document-start
 // @grant       GM_getValue
@@ -81,26 +81,26 @@
   /**
    * Simulates an ArrowDown key press to move to the next Reel.
    */
-  const skipToNextReel = () => {
+  const skipToNextReel = (targetVideo) => {
     if (STATS.isSkipping) return;
     STATS.isSkipping = true;
     // Cooldown to allow the skip animation to finish before allowing another check
     setTimeout(() => { STATS.isSkipping = false; }, 1200);
 
-    const scrollContainer = document.querySelector('div[role="main"] div[tabindex="0"]') || 
-                            document.querySelector('div[role="main"] div[style*="overflow-y: scroll"]') ||
-                            document.querySelector('div[role="main"]');
+    const main = document.querySelector('div[role="main"]');
+    const scrollContainer = main?.querySelector('div[tabindex="0"]') || 
+                            main?.querySelector('div[style*="overflow-y: scroll"]') ||
+                            main;
     
-    // 1. Aggressively kill ALL media (Audio + Video) immediately
-    document.querySelectorAll('video, audio').forEach(m => {
-      m.muted = true;
-      m.volume = 0;
-      m.pause();
-      m.style.setProperty('opacity', '0', 'important'); // Hide but keep for DOM detection
-      m.src = ""; 
-      m.removeAttribute('src'); // Force drop the buffer
-      m.load();
-    });
+    // 1. Surgical Media Kill: Only target the specific video being skipped
+    if (targetVideo) {
+      targetVideo.muted = true;
+      targetVideo.volume = 0;
+      targetVideo.pause();
+      // Hide the matched reel immediately so the user doesn't see it while skipping
+      targetVideo.style.setProperty('opacity', '0', 'important');
+      targetVideo.style.setProperty('pointer-events', 'none', 'important');
+    }
 
     // 2. Strategy Alternation: Use button on first try, skip to force-methods on retries
     const nextBtn = document.querySelector('div[aria-label*="Next"], div[aria-label*="next"], [data-testid*="next_video"], [aria-label="Next video"]');
@@ -164,13 +164,15 @@
    */
   const getCurrentCreatorFromDOM = () => {
     const main = document.querySelector('div[role="main"]');
-    // Find the currently active/visible reel container based on video position
-    const activeReel = Array.from(document.querySelectorAll('div[role="main"] video'))
-      .find(v => {
-        const rect = v.getBoundingClientRect();
-        return rect.top >= -100 && rect.top < (win.innerHeight / 2);
-      })?.closest('div[role="main"] > div > div') || main;
-
+    // Identify the video element most central to the viewport
+    const videos = Array.from(document.querySelectorAll('div[role="main"] video'));
+    const activeVideo = videos.find(v => {
+      const rect = v.getBoundingClientRect();
+      return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+    });
+    
+    const activeReel = activeVideo?.closest('div[role="main"] > div > div') || main;
+    
     if (!activeReel) return null;
 
     if (activeReel.innerText.includes('Suggested for you')) return 'Suggested for you';
@@ -233,7 +235,13 @@
             STATS.blocked++;
             STATS.lastBlockedCreator = currentCreator;
             updateUI();
-            skipToNextReel();
+            
+            // Find the active video to pass to the skip function
+            const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video')).find(v => {
+              const rect = v.getBoundingClientRect();
+              return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+            });
+            skipToNextReel(activeVideo);
           } else if (!currentCreator) {
             flashError('No creator detected!');
           }
@@ -282,7 +290,7 @@
             keywords: [...BLOCKED_KEYWORDS],
             allowed: [...ALLOWED_CREATORS],
             genres: GENRE_DATA,
-            version: '0.1.18'
+            version: '0.1.19'
           };
           const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
@@ -602,11 +610,13 @@
     }
 
     // Find the active reel container again for localized keyword check
-    const activeReel = Array.from(document.querySelectorAll('div[role="main"] video'))
-      .find(v => {
-        const rect = v.getBoundingClientRect();
-        return rect.top >= -100 && rect.top < (win.innerHeight / 2);
-      })?.closest('div[role="main"] > div > div');
+    const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video'))
+    .find(v => {
+      const rect = v.getBoundingClientRect();
+      return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+    });
+    
+    const activeReel = activeVideo?.closest('div[role="main"] > div > div');
 
     const currentCreator = getCurrentCreatorFromDOM();
     if (win.location.href.includes('reel') && currentCreator) {
@@ -633,7 +643,7 @@
                          isInBlockedGenre ? 'Genre' : 'Keyword';
           addToLog(currentCreator, isSameCreator ? `RETRY:${STATS.skipAttemptCount}` : `DOM:${reason}`);
           
-          skipToNextReel();
+          skipToNextReel(activeVideo);
         }
       }
     }
