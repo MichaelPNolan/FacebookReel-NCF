@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.1.19
+// @version     0.2.0
 // @license     MIT
 // @author      Michael Nolan & Gemini Code Assist
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -68,6 +68,10 @@
   const BLOCKED_KEYWORDS = loadSet('fr_ncf_keywords', ['spam', 'advertisement', 'promoted']);
   const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
   const GENRE_DATA = loadObj('fr_ncf_genres', {});
+  
+  // Persistent stats and settings
+  const PERSISTENT_STATS = loadObj('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0 });
+  const SETTINGS = loadObj('fr_ncf_settings', { hideCounts: false, hideCurr: false, hideLast: false });
 
   const saveFilters = () => {
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
@@ -75,6 +79,9 @@
     saveObj('fr_ncf_genres', GENRE_DATA);
     console.log('[FR-NCF] Filters saved to script storage.');
   };
+
+  const saveStats = () => saveObj('fr_ncf_stats_persistent', { requests: STATS.requests, total: STATS.total, blocked: STATS.blocked });
+  const saveSettings = () => saveObj('fr_ncf_settings', SETTINGS);
 
   console.log('[FR-NCF] Script Loading...');
 
@@ -137,10 +144,10 @@
 
   // Debug stats tracker for the UI overlay
   const STATS = {
-    total: 0,
-    blocked: 0,
+    total: PERSISTENT_STATS.total || 0,
+    blocked: PERSISTENT_STATS.blocked || 0,
+    requests: PERSISTENT_STATS.requests || 0,
     error: '',
-    requests: 0,
     lastBlockedCreator: 'None',
     lastSkippedCreator: '', // Prevent skip loops
     skipAttemptCount: 0, // Track consecutive failures to skip same content
@@ -148,8 +155,9 @@
     lastSkipTime: 0, // Track when we last attempted a skip
     currentVideoSrc: '', // Track unique video identity
     log: [], // Store recent block/skip events
-    isMenuOpen: false, // Toggle state for the hamburger menu
-    isMinimized: false // Toggle state for HUD minimization
+    isOptionsOpen: false, // Toggle state for the options HUD
+    isMinimized: false, // Toggle state for HUD minimization
+    managingGenre: null // Name of the genre currently being managed
   };
 
   const addToLog = (name, reason) => {
@@ -191,7 +199,12 @@
 
   // Create/Update the on-screen debug indicator
   const updateUI = () => {
+    const btnStyle = 'background:#222; color:#0f4; border:1px solid #0f4; cursor:pointer; margin:2px; padding:2px 5px; font-size:10px;';
+    const genreBtnBase = 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
+    const currentCreator = getCurrentCreatorFromDOM();
+
     let ui = document.getElementById('fr-ncf-overlay');
+
     if (!ui) {
       ui = document.createElement('div');
       ui.id = 'fr-ncf-overlay';
@@ -220,10 +233,9 @@
         const target = e.target.closest('button');
         if (!target) return;
         
-        const currentCreator = getCurrentCreatorFromDOM();
-
         if (target.id === 'fr-btn-menu-toggle') {
-          STATS.isMenuOpen = !STATS.isMenuOpen;
+          STATS.isOptionsOpen = !STATS.isOptionsOpen;
+          if (STATS.isOptionsOpen) STATS.managingGenre = null; // Close genre manager if opening options
           updateUI();
         } else if (target.id === 'fr-btn-minimize') {
           STATS.isMinimized = !STATS.isMinimized;
@@ -232,7 +244,10 @@
           if (currentCreator && confirm(`Block creator: "${currentCreator}"?`)) {
             BLOCKED_CREATORS.add(currentCreator);
             saveFilters();
-            STATS.blocked++;
+            if (!SETTINGS.hideCounts) {
+              STATS.blocked++;
+              saveStats();
+            }
             STATS.lastBlockedCreator = currentCreator;
             updateUI();
             
@@ -245,20 +260,8 @@
           } else if (!currentCreator) {
             flashError('No creator detected!');
           }
-        } else if (target.id === 'fr-btn-new-genre') {
-          const name = prompt('New Genre Name (e.g. Comedy, Tech):');
-          if (name && !GENRE_DATA[name]) {
-            GENRE_DATA[name] = { blocked: false, creators: [] };
-            saveFilters();
-            updateUI();
-          }
-        } else if (target.id === 'fr-btn-add-kw') {
-          const kw = prompt('Add keyword to block:');
-          if (kw) {
-            BLOCKED_KEYWORDS.add(kw.toLowerCase());
-            saveFilters();
-          }
         } else if (target.classList.contains('fr-genre-tag')) {
+          const currentCreator = getCurrentCreatorFromDOM();
           // Toggle Logic: Add if missing, remove if present
           const gName = target.getAttribute('data-name');
           if (currentCreator) {
@@ -284,46 +287,94 @@
           GENRE_DATA[gName].blocked = !GENRE_DATA[gName].blocked;
           saveFilters();
           updateUI();
-        } else if (target.id === 'fr-btn-export') {
-          const config = {
-            creators: [...BLOCKED_CREATORS],
-            keywords: [...BLOCKED_KEYWORDS],
-            allowed: [...ALLOWED_CREATORS],
-            genres: GENRE_DATA,
-            version: '0.1.19'
-          };
-          const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
-          const url = URL.createObjectURL(blob);
-          const a = win.document.createElement('a');
-          a.href = url;
-          a.download = `fb_reels_filter_backup_${new Date().toISOString().split('T')[0]}.json`;
-          a.click();
-          URL.revokeObjectURL(url);
-        } else if (target.id === 'fr-btn-import') {
-          const fileInput = win.document.createElement('input');
-          fileInput.type = 'file';
-          fileInput.accept = '.json';
-          fileInput.onchange = (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = (readerEvent) => {
-              try {
-                const data = JSON.parse(readerEvent.target.result);
-                if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
-                if (data.keywords) saveSet('fr_ncf_keywords', new Set(data.keywords));
-                if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
-                if (data.genres) saveObj('fr_ncf_genres', data.genres);
-                alert('Configuration imported successfully! Reloading...');
-                win.location.reload();
-              } catch (err) {
-                flashError('Import failed: Invalid JSON file');
-              }
-            };
-            reader.readAsText(file);
-          };
-          fileInput.click();
         }
+      };
+
+      ui.oncontextmenu = (e) => {
+        const genreTag = e.target.closest('.fr-genre-tag');
+        const statsArea = e.target.closest('#fr-stats-container');
+        
+        if (!genreTag && !statsArea) return;
+        e.preventDefault();
+        
+        // Remove existing menu if any
+        const oldMenu = document.getElementById('fr-ctx-menu');
+        if (oldMenu) oldMenu.remove();
+
+        const menu = document.createElement('div');
+        menu.id = 'fr-ctx-menu';
+        Object.assign(menu.style, {
+          position: 'fixed',
+          top: `${e.clientY}px`,
+          left: `${e.clientX}px`,
+          backgroundColor: '#111',
+          border: '1px solid #00ff41',
+          zIndex: '2147483647',
+          display: 'flex',
+          flexDirection: 'column',
+          padding: '2px',
+          boxShadow: '5px 5px 15px rgba(0,0,0,0.5)'
+        });
+
+        const gName = genreTag?.getAttribute('data-name');
+
+        const createItem = (text, onClick) => {
+          const item = document.createElement('button');
+          item.innerText = text;
+          Object.assign(item.style, {
+            background: 'none', border: 'none', color: '#00ff41',
+            textAlign: 'left', padding: '6px 12px', cursor: 'pointer',
+            fontSize: '11px', fontFamily: 'monospace'
+          });
+          item.onmouseover = () => item.style.background = '#222';
+          item.onmouseout = () => item.style.background = 'none';
+          item.onclick = () => { onClick(); menu.remove(); };
+          return item;
+        };
+
+        if (genreTag) {
+          menu.appendChild(createItem('Rename Genre', () => {
+            const newName = prompt(`Rename genre "${gName}" to:`, gName);
+            if (newName && newName !== gName) {
+              if (GENRE_DATA[newName]) {
+                flashError('Name already exists!');
+              } else {
+                GENRE_DATA[newName] = GENRE_DATA[gName];
+                delete GENRE_DATA[gName];
+                saveFilters();
+                updateUI();
+              }
+            }
+          }));
+
+          menu.appendChild(createItem('Manage Creators', () => {
+            STATS.managingGenre = gName;
+            STATS.isOptionsOpen = false;
+            updateUI();
+          }));
+
+          menu.appendChild(createItem('Delete Genre', () => {
+            if (confirm(`Permanently delete genre "${gName}" and all associated creator tags?`)) {
+              delete GENRE_DATA[gName];
+              saveFilters();
+              updateUI();
+            }
+          }));
+        }
+
+        if (statsArea) {
+          menu.appendChild(createItem('Reset All Stats', () => {
+            STATS.requests = 0; STATS.total = 0; STATS.blocked = 0;
+            saveStats();
+            updateUI();
+          }));
+        }
+
+        document.body.appendChild(menu);
+
+        // Close menu on click-away
+        const closer = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); window.removeEventListener('mousedown', closer); } };
+        window.addEventListener('mousedown', closer);
       };
 
       (document.body || win.document.documentElement).appendChild(ui);
@@ -335,6 +386,160 @@
       setTimeout(() => { STATS.error = ''; updateUI(); }, 2000);
     };
 
+    // Calculate current main HUD bounds for secondary HUD placement
+    const mainRect = ui.getBoundingClientRect();
+
+    // Secondary HUD: Genre Manager or Options
+    let manager = document.getElementById('fr-secondary-hud');
+    if (STATS.managingGenre || STATS.isOptionsOpen) {
+      if (!manager) {
+        manager = document.createElement('div');
+        manager.id = 'fr-secondary-hud';
+        Object.assign(manager.style, {
+          position: 'fixed',
+          bottom: '100px',
+          left: (mainRect.right + 20) + 'px',
+          width: '200px',
+          backgroundColor: 'rgba(15, 15, 15, 0.95)',
+          color: '#00ff41',
+          padding: '10px',
+          borderRadius: '6px',
+          fontSize: '11px',
+          zIndex: '2147483646',
+          fontFamily: 'monospace',
+          border: '1px solid #2196F3',
+          boxShadow: '0 0 15px rgba(33, 150, 243, 0.3)',
+          maxHeight: 'calc(100vh - 150px)',
+          overflowY: 'auto'
+        });
+        document.body.appendChild(manager);
+        
+        manager.onclick = (e) => {
+          const target = e.target.closest('button') || 
+                         e.target.closest('#fr-set-hide-counts') ||
+                         e.target.closest('#fr-set-hide-curr') ||
+                         e.target.closest('#fr-set-hide-last');
+          if (!target) return;
+
+          if (target.id === 'fr-manager-close') {
+            STATS.managingGenre = null; STATS.isOptionsOpen = false;
+          } else if (target.classList.contains('fr-manager-remove')) {
+            const nameToRemove = target.getAttribute('data-name');
+            GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
+            saveFilters();
+          } else if (target.id === 'fr-set-hide-counts') {
+            SETTINGS.hideCounts = !SETTINGS.hideCounts;
+            saveSettings();
+          } else if (target.id === 'fr-set-hide-curr') {
+            SETTINGS.hideCurr = !SETTINGS.hideCurr;
+            saveSettings();
+          } else if (target.id === 'fr-set-hide-last') {
+            SETTINGS.hideLast = !SETTINGS.hideLast;
+            saveSettings();
+          } else if (target.id === 'fr-btn-new-genre') {
+            const name = prompt('New Genre Name:');
+            if (name && !GENRE_DATA[name]) {
+              GENRE_DATA[name] = { blocked: false, creators: [] };
+              saveFilters();
+            }
+          } else if (target.id === 'fr-btn-add-kw') {
+            const kw = prompt('Add keyword to block:');
+            if (kw) {
+              BLOCKED_KEYWORDS.add(kw.toLowerCase());
+              saveFilters();
+            }
+          } else if (target.id === 'fr-btn-export') {
+            const config = {
+              creators: [...BLOCKED_CREATORS],
+              keywords: [...BLOCKED_KEYWORDS],
+              allowed: [...ALLOWED_CREATORS],
+              genres: GENRE_DATA,
+              version: '0.2.0'
+            };
+            const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = win.document.createElement('a');
+            a.href = url;
+            a.download = `fb_reels_filter_backup_${new Date().toISOString().split('T')[0]}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+          } else if (target.id === 'fr-btn-import') {
+            const fileInput = win.document.createElement('input');
+            fileInput.type = 'file';
+            fileInput.accept = '.json';
+            fileInput.onchange = (ev) => {
+              const file = ev.target.files[0];
+              if (!file) return;
+              const reader = new FileReader();
+              reader.onload = (readerEvent) => {
+                try {
+                  const data = JSON.parse(readerEvent.target.result);
+                  if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
+                  if (data.keywords) saveSet('fr_ncf_keywords', new Set(data.keywords));
+                  if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
+                  if (data.genres) saveObj('fr_ncf_genres', data.genres);
+                  alert('Configuration imported successfully! Reloading...');
+                  win.location.reload();
+                } catch (err) {
+                  flashError('Import failed: Invalid JSON file');
+                }
+              };
+              reader.readAsText(file);
+            };
+            fileInput.click();
+          }
+          updateUI();
+        };
+      }
+
+      manager.style.left = (mainRect.right + 20) + 'px';
+
+      if (STATS.managingGenre) {
+      const creators = GENRE_DATA[STATS.managingGenre]?.creators || [];
+      let listHtml = creators.map(c => `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${c}</span>
+          <button class="fr-manager-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button>
+        </div>
+      `).join('');
+
+      manager.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #2196F3; padding-bottom:4px;">
+          <strong style="color:#2196F3;">${STATS.managingGenre}</strong>
+          <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
+        </div>
+        ${listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>'}
+      `;
+      } else if (STATS.isOptionsOpen) {
+        manager.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #ffff00; padding-bottom:4px;">
+            <strong style="color:#ffff00;">OPTIONS</strong>
+            <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
+          </div>
+          <div style="display:flex; align-items:center; margin-bottom:5px; cursor:pointer;" id="fr-set-hide-counts">
+            <input type="checkbox" ${SETTINGS.hideCounts ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+            <span>?hide counts</span>
+          </div>
+          <div style="display:flex; align-items:center; margin-bottom:5px; cursor:pointer;" id="fr-set-hide-curr">
+            <input type="checkbox" ${SETTINGS.hideCurr ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+            <span>?hide current</span>
+          </div>
+          <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-hide-last">
+            <input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+            <span>?hide last</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;">
+             <button id="fr-btn-new-genre" style="${btnStyle} width:100%;">+ New Genre</button>
+             <button id="fr-btn-add-kw" style="${btnStyle} width:100%;">+ Add Keyword</button>
+             <button id="fr-btn-export" style="${btnStyle} width:100%;">Export JSON</button>
+             <button id="fr-btn-import" style="${btnStyle} width:100%;">Import JSON</button>
+          </div>
+        `;
+      }
+    } else if (manager) {
+      manager.remove();
+    }
+
     // Dynamic HUD positioning and size based on minimization state
     Object.assign(ui.style, {
       bottom: STATS.isMinimized ? '20px' : '100px',
@@ -343,32 +548,38 @@
       overflowY: STATS.isMinimized ? 'hidden' : 'auto'
     });
 
-    const btnStyle = 'background:#222; color:#0f4; border:1px solid #0f4; cursor:pointer; margin:2px; padding:2px 5px; font-size:10px;';
-    const genreBtnBase = 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
-
-    const currentCreator = getCurrentCreatorFromDOM();
+    const version = '0.2.0';
+    const titleText = `R.Filter ${version} ✔️`;
 
     if (STATS.isMinimized) {
+      const minStats = [];
+      if (!SETTINGS.hideCounts) minStats.push(`BLKD: ${STATS.blocked}`);
+      if (!SETTINGS.hideCurr) minStats.push(`CURR: ${currentCreator || 'None'}`);
+
       ui.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <strong style="font-size:10px;">[FR-NCF ACTIVE]</strong>
+          <strong style="font-size:10px;">${titleText}</strong>
           <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:14px; padding:0 5px;" title="Restore">□</button>
         </div>
-        <div style="font-size:9px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-          BLKD: ${STATS.blocked} | CURR: ${currentCreator || 'None'}
-        </div>`;
+        ${minStats.length > 0 ? `
+          <div style="font-size:9px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            ${minStats.join(' | ')}
+          </div>
+        `}`;
     } else {
     let genreHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px;"><strong>GENRES:</strong></div>';
     for (const name in GENRE_DATA) {
       const g = GENRE_DATA[name];
+      const isManaging = name === STATS.managingGenre;
       const isMatch = currentCreator && g.creators.includes(currentCreator);
-      const color = isMatch ? '#2196F3' : (g.blocked ? '#ff4141' : '#00ff41');
+      const color = isManaging ? '#ffff00' : (isMatch ? '#2196F3' : (g.blocked ? '#ff4141' : '#00ff41'));
+      const glow = isManaging ? 'box-shadow: 0 0 10px rgba(255, 255, 0, 0.4); z-index: 1;' : '';
       const count = g.creators ? g.creators.length : 0;
 
       genreHtml += `
         <div style="display:flex; align-items:center; margin-top:2px;">
-          <button class="fr-genre-tag" data-name="${name}" title="Assign current creator" style="${genreBtnBase} background:#111; color:${color}; border-color:${color}; flex-grow:1;">+ ${name} (${count})</button>
-          <button class="fr-genre-toggle" data-name="${name}" style="${genreBtnBase} background:${g.blocked ? '#411' : '#111'}; color:${color}; border-color:${color};">${g.blocked ? 'BLOCKED' : 'BLOCK'}</button>
+          <button class="fr-genre-tag" data-name="${name}" title="Left-click: Tag creator | Right-click: Options" style="${genreBtnBase} ${glow} background:#111; color:${color}; border-color:${color}; flex-grow:1;">+ ${name} (${count})</button>
+          <button class="fr-genre-toggle" data-name="${name}" style="${genreBtnBase} ${isManaging ? 'border-color:#ffff00;' : ''} background:${g.blocked ? '#411' : '#111'}; color:${color}; border-color:${color};">${g.blocked ? 'BLOCKED' : 'BLOCK'}</button>
         </div>
       `;
     }
@@ -388,27 +599,24 @@
       logHtml += `<div style="font-size:9px; color:#ff4141; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${entry}</div>`;
     });
     
+    const statsDisplay = SETTINGS.hideCounts ? '' : `
+      <div id="fr-stats-container" style="cursor:context-menu; border-bottom:1px solid #222; margin-bottom:4px; padding-bottom:2px;" title="Right-click to reset counters">
+        REQS: ${STATS.requests} | SEEN: ${STATS.total} | BLKD: ${STATS.blocked}
+      </div>
+    `;
+
     ui.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
-        <strong>[FR-NCF ACTIVE]</strong>
+        <strong>${titleText}</strong>
         <div>
           <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Minimize">_</button>
-          <button id="fr-btn-menu-toggle" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;">☰</button>
+          <button id="fr-btn-menu-toggle" style="background:none; border:none; color:${STATS.isOptionsOpen ? '#ffff00' : '#0f4'}; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Options">☰</button>
         </div>
       </div>
 
-      <div id="fr-menu-dropdown" style="display:${STATS.isMenuOpen ? 'flex' : 'none'}; flex-direction:column; gap:2px; margin-bottom:8px; padding:5px; border:1px border-style:solid none; border-color:#333;">
-        <button id="fr-btn-new-genre" style="${btnStyle}">+ New Genre</button>
-        <button id="fr-btn-add-kw" style="${btnStyle}">+ Add Keyword</button>
-        <div style="display:flex; gap:2px;">
-          <button id="fr-btn-export" style="${btnStyle} flex:1;" title="Download configuration">Export JSON</button>
-          <button id="fr-btn-import" style="${btnStyle} flex:1;" title="Paste configuration JSON">Import JSON</button>
-        </div>
-      </div>
-
-      REQS: ${STATS.requests} | SEEN: ${STATS.total} | BLKD: ${STATS.blocked} 
+      ${statsDisplay}
       <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
-      CURR: <span style="color:#2196F3">${currentCreator || '<span style="color:gray">Not Detected</span>'}</span> | LAST: <span style="color:#ff4141">${STATS.lastBlockedCreator}</span><br>
+      ${diagnosticLine}
       <button id="fr-btn-block-user" style="${btnStyle}">Block Current</button>
       ${genreHtml}
       ${kwHtml}
@@ -443,7 +651,6 @@
     );
     
     if (isReel) {
-      STATS.total++; // Increment count of processed reel data nodes
       // Try several common GraphQL paths for creator names
       const creatorName = (
         obj.owner?.name || obj.author?.name || obj.video_owner?.name || 
@@ -463,7 +670,10 @@
                          [...BLOCKED_KEYWORDS].some(keyword => description.includes(keyword.toLowerCase()));
 
       if (shouldBlock) {
-        STATS.blocked++;
+        if (!SETTINGS.hideCounts) {
+          STATS.blocked++;
+          saveStats();
+        }
         STATS.lastBlockedCreator = creatorName || 'Unknown';
         const reason = BLOCKED_CREATORS.has(creatorName) ? 'Creator' : 
                        isInBlockedGenre ? 'Genre' : 'Keyword';
@@ -548,7 +758,10 @@
         return originalFetch(...args);
       }
 
-      STATS.requests++;
+      if (!SETTINGS.hideCounts) {
+        STATS.requests++;
+        saveStats();
+      }
       updateUI();
 
       const response = await originalFetch(...args);
@@ -591,7 +804,7 @@
   interceptXHR();
 
   // Startup Audit
-  console.log(`[FR-NCF] Persistence Audit: ${BLOCKED_CREATORS.size} blocked creators, ${BLOCKED_KEYWORDS.size} keywords, ${Object.keys(GENRE_DATA).length} genres loaded.`);
+  console.log(`[FR-NCF] Audit: ${BLOCKED_CREATORS.size} creators, ${BLOCKED_KEYWORDS.size} keywords, ${Object.keys(GENRE_DATA).length} genres. HideStats: ${SETTINGS.hideCounts}`);
 
   /**
    * Logic to check the current Reel and skip if necessary
@@ -606,6 +819,10 @@
     if (video && video.src !== STATS.currentVideoSrc) {
       STATS.currentVideoSrc = video.src;
       STATS.skipAttemptCount = 0; // Reset attempts when content successfully changes
+      if (!SETTINGS.hideCounts) {
+        STATS.total++;
+        saveStats();
+      }
       updateUI();
     }
 
@@ -637,7 +854,10 @@
           
           STATS.lastSkippedCreator = currentCreator;
           STATS.lastSkipTime = now;
-          STATS.blocked++;
+          if (!SETTINGS.hideCounts) {
+            STATS.blocked++;
+            saveStats();
+          }
           STATS.lastBlockedCreator = currentCreator;
           const reason = isBlockedDirectly ? 'Creator' : 
                          isInBlockedGenre ? 'Genre' : 'Keyword';
