@@ -2,6 +2,7 @@
 
 ## Mission Statement
 This script is to help people fight against doomscrolling misinformation, distraction, inappropriate content or whatever variation is what the user deems helpful to take back their time. AI can help fight algorithms forced on users when leveraged to generate good software. Code is the architecture of our digital experience; let us build it with intentionality and respect for the human mind.
+v0.2.0
 
 ## Current Feature Set (v0.1.19)
 
@@ -28,3 +29,12 @@ This script is to help people fight against doomscrolling misinformation, distra
 - **Robust Persistence**: Added data migration logic from legacy localStorage to secure script storage.
 - **Configuration Portability**: Added Export (JSON download) and Import (JSON string prompt) functionality for moving settings between devices (v0.1.15).
 - **Interactive Controls**: Buttons to "Block Current" creator, add new genres, and manage keyword filters dynamically.
+
+### Data & Analytics (v0.2.0)
+- **Persistent Statistics**: Block counts and usage stats are now saved to `GM_storage` to track long-term filter impact.
+- **Live Counters Defined**:
+    - **REQS (Requests)**: A diagnostic "heartbeat" showing the number of GraphQL network interceptions. Indicates script health.
+    - **SEEN (Seen)**: Increments when a unique video source enters the viewport. Represents the number of reels physically encountered.
+    - **BLKD (Blocked)**: Cumulative count of reels removed via network nullification or forced DOM skipping.
+- **Custom Options HUD**: A secondary window for managing global settings, genre management, and bulk creator cleanup.
+- **Diagnostic Toggles**: Options to hide "Current Creator" and "Last Blocked" fields to save HUD space.
