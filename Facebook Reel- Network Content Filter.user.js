@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.3.0
+// @version     0.3.7
 // @license     MIT
 // @author      Michael Nolan & Gemini Code Assist
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -76,7 +76,7 @@
   
   // Persistent stats and settings
   const PERSISTENT_STATS = loadObj('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0 });
-  const SETTINGS = loadObj('fr_ncf_settings', { hideCounts: false, hideCurr: false, hideLast: false });
+  const SETTINGS = loadObj('fr_ncf_settings', { hideCounts: false, hideCurr: false, hideLast: false, genreSortMode: 0, genreDenseMode: false });
 
   const saveFilters = () => {
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
@@ -155,6 +155,56 @@
   };
 
   /**
+   * Scans for AI-generated alt text or accessibility descriptions.
+   * Useful for identifying content categories when captions are missing.
+   */
+  const findReelAIContext = (reelNode) => {
+    const searchShadow = (root) => {
+      if (!root) return null;
+      
+      // Check current root for the signature
+      const target = (root instanceof Element) ? root : null;
+      const label = target?.getAttribute('aria-label');
+      if (label && label.includes('May be')) return label;
+      const alt = target?.getAttribute('alt');
+      if (alt && alt.includes('May be')) return alt;
+
+      // Check immediate children
+      const aiTextNode = root.querySelector('[aria-label*="May be"], [alt*="May be"]');
+      if (aiTextNode) {
+        return aiTextNode.getAttribute('aria-label') || aiTextNode.getAttribute('alt');
+      }
+
+      // Recurse into nested shadow roots
+      const children = root.querySelectorAll('*');
+      for (const child of children) {
+        if (child.shadowRoot) {
+          const found = searchShadow(child.shadowRoot);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+
+    const activeLayer = document.querySelector('div[role="main"] div[style*="z-index: 1"]');
+    const roots = [reelNode, activeLayer].filter(Boolean);
+
+    for (const root of roots) {
+      const result = searchShadow(root);
+      if (result) return result;
+
+      // Check for aria-describedby links
+      const video = root.querySelector('video[aria-describedby]');
+      if (video) {
+        const descId = video.getAttribute('aria-describedby');
+        const descElement = document.getElementById(descId);
+        if (descElement) return descElement.innerText || descElement.textContent;
+      }
+    }
+    return null;
+  };
+
+  /**
    * Logic Gate: Prevents spiraling and ensures synchronized skipping.
    */
   const evaluateSkipGate = (force = false) => {
@@ -170,7 +220,8 @@
       return rect.top >= -100 && rect.top < (win.innerHeight / 2);
     });
     const activeReel = activeVideo?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
-    const description = (activeReel?.innerText || '').toLowerCase();
+    const aiContext = findReelAIContext(activeReel);
+    const description = `${activeReel?.innerText || ''} ${aiContext || ''}`.toLowerCase();
     const isKeywordMatch = [...BLOCKED_KEYWORDS].some(kw => description.includes(kw.toLowerCase()));
 
     const isBannedId = BANNED_VIDEO_IDS.has(currentActiveReelId);
@@ -274,6 +325,7 @@
     authorRetryCount: 0, // Track retries for unidentified creators
     lastSkippedVideoSrc: '', // Prevent loop on same media element
     lastSkipTime: 0, // Track when we last attempted a skip
+    lastAIContext: null, // Tracks discovered AI text for the current reel
     currentVideoSrc: '', // Track unique video identity
     log: [], // Store recent block/skip events
     isOptionsOpen: false, // Toggle state for the options HUD
@@ -356,7 +408,9 @@
   // Create/Update the on-screen debug indicator
   const updateUI = () => {
     const btnStyle = 'background:#222; color:#0f4; border:1px solid #0f4; cursor:pointer; margin:2px; padding:2px 5px; font-size:10px;';
-    const genreBtnBase = 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
+    const genreBtnBase = SETTINGS.genreDenseMode 
+      ? 'cursor:pointer; margin:0; padding:1px 4px; font-size:14px; border:2px solid; font-weight:bold;'
+      : 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
     const currentCreator = getCurrentCreatorFromDOM();
 
     let ui = document.getElementById('fr-ncf-overlay');
@@ -424,6 +478,14 @@
           } else if (!currentCreator) {
             flashError('No creator detected!');
           }
+        } else if (target.id === 'fr-btn-genre-sort') {
+          SETTINGS.genreSortMode = ((SETTINGS.genreSortMode || 0) + 1) % 3;
+          saveSettings();
+          updateUI();
+        } else if (target.id === 'fr-btn-genre-dense') {
+          SETTINGS.genreDenseMode = !SETTINGS.genreDenseMode;
+          saveSettings();
+          updateUI();
         } else if (target.classList.contains('fr-genre-tag')) {
           const currentCreator = getCurrentCreatorFromDOM();
           // Toggle Logic: Add if missing, remove if present
@@ -751,8 +813,31 @@
         </div>
         ${minStatsHtml}`;
     } else {
-    let genreHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px;"><strong>GENRES:</strong></div>';
-    for (const name in GENRE_DATA) {
+    const genreKeys = Object.keys(GENRE_DATA);
+    if (SETTINGS.genreSortMode === 1) genreKeys.sort((a, b) => a.localeCompare(b));
+    else if (SETTINGS.genreSortMode === 2) genreKeys.sort((a, b) => b.localeCompare(a));
+
+    const activeVideoForUI = Array.from(document.querySelectorAll('div[role="main"] video')).find(v => {
+      const rect = v.getBoundingClientRect();
+      return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+    });
+    const activeReelForUI = activeVideoForUI?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+    const foundAi = findReelAIContext(activeReelForUI);
+    if (foundAi) STATS.lastAIContext = foundAi;
+    
+    const displayAi = STATS.lastAIContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
+    const aiHtml = `<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; color:#fff; font-size:9px; font-style:italic; line-height:1.1;">AI Context: ${displayAi}</div>`;
+
+    const sortLabels = ['OFF', 'A-Z', 'Z-A'];
+    const miniBtnStyle = 'background:#111; color:#0f4; border:1px solid #444; cursor:pointer; padding:0 4px; font-size:10px; line-height:1.2; height:18px;';
+    
+    let genreHtml = `<div style="margin-top:2px; display:flex; align-items:center; gap:6px;">
+      <strong style="font-size:13px;">GENRES:</strong>
+      <button id="fr-btn-genre-sort" title="Toggle Sort" style="${miniBtnStyle}">${sortLabels[SETTINGS.genreSortMode || 0]}</button>
+      <button id="fr-btn-genre-dense" title="Toggle Density" style="${miniBtnStyle}">${SETTINGS.genreDenseMode ? 'LRG' : 'STD'}</button>
+    </div>`;
+
+    genreKeys.forEach(name => {
       const g = GENRE_DATA[name];
       const isManaging = name === STATS.managingGenre;
       const isMatch = currentCreator && g.creators.includes(currentCreator);
@@ -760,13 +845,14 @@
       const glow = isManaging ? 'box-shadow: 0 0 10px rgba(255, 255, 0, 0.4); z-index: 1;' : '';
       const count = g.creators ? g.creators.length : 0;
 
+      const rowStyle = SETTINGS.genreDenseMode ? 'display:flex; align-items:center; margin-top:0;' : 'display:flex; align-items:center; margin-top:2px;';
       genreHtml += `
-        <div style="display:flex; align-items:center; margin-top:2px;">
+        <div style="${rowStyle}">
           <button class="fr-genre-tag" data-name="${name}" title="Left-click: Tag creator | Right-click: Options" style="${genreBtnBase} ${glow} background:#111; color:${color}; border-color:${color}; flex-grow:1;">+ ${name} (${count})</button>
           <button class="fr-genre-toggle" data-name="${name}" style="${genreBtnBase} ${isManaging ? 'border-color:#ffff00;' : ''} background:${g.blocked ? '#411' : '#111'}; color:${color}; border-color:${color};">${g.blocked ? 'BLOCKED' : 'BLOCK'}</button>
         </div>
       `;
-    }
+    });
 
     let kwHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px;"><strong>KEYWORDS:</strong></div>';
     BLOCKED_KEYWORDS.forEach(kw => {
@@ -802,6 +888,7 @@
       <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
       ${diagnosticLine}
       <button id="fr-btn-block-user" style="${btnStyle}">Block Current</button>
+      ${aiHtml}
       ${genreHtml}
       ${kwHtml}
       ${logHtml}
@@ -1014,6 +1101,7 @@
       STATS.currentVideoSrc = video.src;
       STATS.skipAttemptCount = 0; // Reset attempts when content successfully changes
       STATS.authorRetryCount = 0; // Reset author search retries
+      STATS.lastAIContext = null; // Clear context for new reel
       if (!SETTINGS.hideCounts) {
         STATS.total++;
         saveStats();
@@ -1036,7 +1124,8 @@
       const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
       
       // Check keywords ONLY within the active reel to avoid false positives from preloaded reels
-      const description = (activeReel?.innerText || '').toLowerCase();
+      const aiContext = findReelAIContext(activeReel);
+      const description = `${activeReel?.innerText || ''} ${aiContext || ''}`.toLowerCase();
       const isKeywordMatch = [...BLOCKED_KEYWORDS].some(kw => description.includes(kw.toLowerCase()));
       
       if ((isBlockedDirectly || isInBlockedGenre || isKeywordMatch) && currentActiveReelId) {
@@ -1076,9 +1165,21 @@
   // Use MutationObserver for near-instant detection when the DOM changes
   const observer = new MutationObserver((mutations) => {
     if (mutations.some(m => m.target.closest('#fr-ncf-overlay') || m.target.id === 'fr-ncf-overlay')) return;
-    checkAndEnforceSkip();
+    
+    // Monitor for both structure changes AND attribute updates (React flicker defense)
+    const isRelevant = mutations.some(m => 
+      m.type === 'childList' || 
+      (m.type === 'attributes' && (m.attributeName === 'aria-label' || m.attributeName === 'alt'))
+    );
+    
+    if (isRelevant) checkAndEnforceSkip();
   });
-  observer.observe(document, { subtree: true, childList: true });
+  observer.observe(document, { 
+    subtree: true, 
+    childList: true, 
+    attributes: true, 
+    attributeFilter: ['aria-label', 'alt'] 
+  });
 
   // Periodic scan loop to catch late-loading metadata or UI updates
   setInterval(() => {
