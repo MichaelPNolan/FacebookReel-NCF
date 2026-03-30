@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.2.0
+// @version     0.3.0
 // @license     MIT
 // @author      Michael Nolan & Gemini Code Assist
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -68,6 +68,11 @@
   const BLOCKED_KEYWORDS = loadSet('fr_ncf_keywords', ['spam', 'advertisement', 'promoted']);
   const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
   const GENRE_DATA = loadObj('fr_ncf_genres', {});
+
+  // --- Refactored State Management ---
+  const BANNED_VIDEO_IDS = new Set();
+  let currentActiveReelId = null;
+  let lastSkippedId = null;
   
   // Persistent stats and settings
   const PERSISTENT_STATS = loadObj('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0 });
@@ -80,44 +85,46 @@
     console.log('[FR-NCF] Filters saved to script storage.');
   };
 
-  const saveStats = () => saveObj('fr_ncf_stats_persistent', { requests: STATS.requests, total: STATS.total, blocked: STATS.blocked });
-  const saveSettings = () => saveObj('fr_ncf_settings', SETTINGS);
+  // Debounced saving to prevent storage I/O loops
+  let statsTimeout, settingsTimeout;
+  const saveStats = () => {
+    clearTimeout(statsTimeout);
+    statsTimeout = setTimeout(() => {
+      saveObj('fr_ncf_stats_persistent', { 
+        requests: STATS.requests, 
+        total: STATS.total, 
+        blocked: STATS.blocked, 
+        lastBlockedCreator: STATS.lastBlockedCreator 
+      });
+    }, 2000);
+  };
+  const saveSettings = () => {
+    clearTimeout(settingsTimeout);
+    settingsTimeout = setTimeout(() => saveObj('fr_ncf_settings', SETTINGS), 2000);
+  };
 
   console.log('[FR-NCF] Script Loading...');
 
   /**
-   * Simulates an ArrowDown key press to move to the next Reel.
+   * Modular Navigation: Dispatches a trusted ArrowDown event.
    */
-  const skipToNextReel = (targetVideo) => {
-    if (STATS.isSkipping) return;
-    STATS.isSkipping = true;
-    // Cooldown to allow the skip animation to finish before allowing another check
-    setTimeout(() => { STATS.isSkipping = false; }, 1200);
+  const triggerNextReel = (isForced = false) => {
+    // Method 0: Direct Button Interaction (User suggested / Most reliable)
+    // This targets the specific "Next Card" button used by Facebook's React engine
+    const nextButton = document.querySelector('div[aria-label="Next Card"][role="button"]') || 
+                       document.querySelector('div[aria-label="Next"][role="button"]');
+    if (nextButton) {
+      nextButton.click();
+      console.log('[FR-NCF] Navigation triggered: Button Click (Next Card)');
+      return;
+    }
 
     const main = document.querySelector('div[role="main"]');
     const scrollContainer = main?.querySelector('div[tabindex="0"]') || 
                             main?.querySelector('div[style*="overflow-y: scroll"]') ||
                             main;
-    
-    // 1. Surgical Media Kill: Only target the specific video being skipped
-    if (targetVideo) {
-      targetVideo.muted = true;
-      targetVideo.volume = 0;
-      targetVideo.pause();
-      // Hide the matched reel immediately so the user doesn't see it while skipping
-      targetVideo.style.setProperty('opacity', '0', 'important');
-      targetVideo.style.setProperty('pointer-events', 'none', 'important');
-    }
 
-    // 2. Strategy Alternation: Use button on first try, skip to force-methods on retries
-    const nextBtn = document.querySelector('div[aria-label*="Next"], div[aria-label*="next"], [data-testid*="next_video"], [aria-label="Next video"]');
-    if (STATS.skipAttemptCount === 0 && nextBtn) {
-      nextBtn.click();
-      console.log('[FR-NCF] Attempting skip via Next Button');
-      return; // Stop here if button click worked to avoid double-skip
-    }
-
-    const evObj = {
+    const eventParams = {
       key: 'ArrowDown',
       keyCode: 40,
       code: 'ArrowDown',
@@ -127,19 +134,130 @@
       view: win
     };
 
-    // 3. Dispatch keyboard event specifically to the target container.
-    // If we're retrying (skipAttemptCount > 0), we use both keyboard and scroll.
-    if (scrollContainer) scrollContainer.focus();
-    const target = scrollContainer || win.document.activeElement || win.document.body;
-    target.dispatchEvent(new KeyboardEvent('keydown', evObj));
-    
-    // 4. Forceful Fallback: Scroll the container directly if keyboard fails or on retry
-    if (scrollContainer && (STATS.skipAttemptCount > 0 || !nextBtn)) {
-      console.log(`[FR-NCF] Forcing skip (Attempt: ${STATS.skipAttemptCount})`);
-      // Increase scroll distance slightly on retries to ensure we trigger the next snap point
-      const distance = (win.innerHeight || 900) * (STATS.skipAttemptCount > 0 ? 1.1 : 1);
-      scrollContainer.scrollBy({ top: distance, behavior: 'instant' });
+    // Method 1: Global Keystroke (Most reliable for React-based hotkey listeners)
+    win.dispatchEvent(new KeyboardEvent('keydown', eventParams));
+    win.dispatchEvent(new KeyboardEvent('keypress', eventParams));
+    win.dispatchEvent(new KeyboardEvent('keyup', eventParams));
+
+    if (scrollContainer) {
+      scrollContainer.focus();
+      // Method 2: Container-specific Keystroke
+      scrollContainer.dispatchEvent(new KeyboardEvent('keydown', eventParams));
+      scrollContainer.dispatchEvent(new KeyboardEvent('keypress', eventParams));
+      scrollContainer.dispatchEvent(new KeyboardEvent('keyup', eventParams));
+
+      // Method 3: Brute Force Scroll (Used only as a fallback if keyboard events fail)
+      if (STATS.skipAttemptCount > 0) {
+        scrollContainer.scrollBy({ top: win.innerHeight || 900, behavior: 'instant' });
+      }
     }
+    console.log('[FR-NCF] Navigation triggered: Keystroke Fallback');
+  };
+
+  /**
+   * Logic Gate: Prevents spiraling and ensures synchronized skipping.
+   */
+  const evaluateSkipGate = (force = false) => {
+    if (!currentActiveReelId || (STATS.isSkipping && !force)) return;
+
+    const currentCreator = getCurrentCreatorFromDOM();
+    const isInBlockedGenre = currentCreator && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
+    const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
+
+    // Localized keyword check within the active reel
+    const activeVideo = Array.from(document.querySelectorAll('video')).find(v => {
+      const rect = v.getBoundingClientRect();
+      return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+    });
+    const activeReel = activeVideo?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+    const description = (activeReel?.innerText || '').toLowerCase();
+    const isKeywordMatch = [...BLOCKED_KEYWORDS].some(kw => description.includes(kw.toLowerCase()));
+
+    const isBannedId = BANNED_VIDEO_IDS.has(currentActiveReelId);
+    const shouldBlock = isBannedId || isBlockedDirectly || isInBlockedGenre || isKeywordMatch;
+    const hasNotFired = force || (currentActiveReelId !== lastSkippedId);
+
+    if (shouldBlock) {
+      const now = Date.now();
+      if (hasNotFired) {
+        lastSkippedId = currentActiveReelId;
+        STATS.skipAttemptCount = 0;
+
+        const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (isInBlockedGenre ? 'Genre' : 'Keyword'));
+        console.log(`[FR-NCF] Gate Passed: Skipping [${reason}] -> ${currentActiveReelId}`);
+        
+        addToLog(currentCreator || currentActiveReelId, reason);
+        if (currentCreator) STATS.lastBlockedCreator = currentCreator;
+        skipToNextReel(activeVideo, force);
+        
+        if (!SETTINGS.hideCounts) {
+          STATS.blocked++;
+          saveStats();
+        }
+      } else if (now - STATS.lastSkipTime > 2500) {
+        // Stuck Logic: Silent retry unless significantly delayed
+        STATS.skipAttemptCount++;
+        if (STATS.skipAttemptCount % 3 === 0) {
+          addToLog(currentCreator || currentActiveReelId, `Stuck-Retry:${STATS.skipAttemptCount}`);
+        }
+        skipToNextReel(activeVideo, true); // Force skip on retry
+      }
+    }
+  };
+
+  /**
+   * State Tracker: Uses IntersectionObserver for high-performance ID tracking.
+   */
+  const initReelStateTracker = () => {
+    const observerOptions = {
+      root: null,
+      rootMargin: '0px',
+      threshold: 0.6
+    };
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          const videoId = entry.target.querySelector('video')?.getAttribute('data-video-id') || 
+                          entry.target.getAttribute('data-video-id') ||
+                          getReelAuthor(entry.target);
+          
+          if (videoId && videoId !== currentActiveReelId) {
+            currentActiveReelId = videoId;
+            evaluateSkipGate();
+          }
+        }
+      });
+    }, observerOptions);
+
+    const observeContainers = () => {
+      document.querySelectorAll('div[role="article"], div[data-testid="reel_container"]').forEach(el => observer.observe(el));
+    };
+    setInterval(observeContainers, 2000);
+  };
+
+  const skipToNextReel = (targetVideo, force = false) => {
+    if (STATS.isSkipping && !force) return;
+    STATS.isSkipping = true;
+    STATS.lastSkipTime = Date.now();
+
+    if (targetVideo) {
+      targetVideo.pause();
+      targetVideo.muted = true;
+      targetVideo.style.opacity = '0';
+      STATS.lastSkippedVideoSrc = targetVideo.src;
+
+      // Hide the container to reduce visual flicker
+      const reelContainer = targetVideo.closest('div[role="main"] > div > div');
+      if (reelContainer) {
+        reelContainer.style.visibility = 'hidden';
+      }
+    }
+
+    triggerNextReel(force);
+    setTimeout(() => { 
+      STATS.isSkipping = false; 
+    }, 1500);
   };
 
   // Debug stats tracker for the UI overlay
@@ -148,10 +266,13 @@
     blocked: PERSISTENT_STATS.blocked || 0,
     requests: PERSISTENT_STATS.requests || 0,
     error: '',
-    lastBlockedCreator: 'None',
+    lastBlockedCreator: PERSISTENT_STATS.lastBlockedCreator || 'None',
+    activeCreatorName: '', // Tracks current reel's creator for transition to LAST
     lastSkippedCreator: '', // Prevent skip loops
     skipAttemptCount: 0, // Track consecutive failures to skip same content
     isSkipping: false, // State lock to prevent double-skips
+    authorRetryCount: 0, // Track retries for unidentified creators
+    lastSkippedVideoSrc: '', // Prevent loop on same media element
     lastSkipTime: 0, // Track when we last attempted a skip
     currentVideoSrc: '', // Track unique video identity
     log: [], // Store recent block/skip events
@@ -168,33 +289,68 @@
   };
 
   /**
+   * Robustly extracts the author's name from a Reel container.
+   */
+  const getReelAuthor = (node) => {
+    if (!node) return null;
+
+    // 1. ARIA Check: "Reel by [Name]" or "Video by [Name]"
+    const ariaEl = node.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"]');
+    if (ariaEl) {
+      let name = ariaEl.getAttribute('aria-label').replace(/^(Reel|Video) by\s+/i, '');
+      name = name.split('•')[0].split(' on Instagram')[0].trim();
+      if (name) return name;
+    }
+
+    // 2 & 3. Anchor Traversal & Attribute Stability (Groups/Pages/Users)
+    const links = Array.from(node.querySelectorAll('a'));
+    for (const link of links) {
+      const text = (link.innerText || link.textContent || '').trim();
+      const href = link.getAttribute('href') || '';
+      const hasHovercard = link.hasAttribute('data-hovercard');
+
+      // Filter out generic UI noise
+      if (!text || text.length < 2 || ['Follow', 'Suggested', 'Sponsored', 'Profile picture'].some(s => text.includes(s))) continue;
+
+      // Check for Group, User, Page or Hovercard (Stable Attributes)
+      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com'].some(p => href.includes(p))) {
+        // Handle "Name · Posted in Group", "Name shared a video", or "Name • Instagram"
+        let cleaned = text.split('·')[0].split('•')[0];
+        cleaned = cleaned.split('Posted in')[0];
+        cleaned = cleaned.split('shared a')[0];
+        cleaned = cleaned.trim();
+        if (cleaned) return cleaned;
+      }
+    }
+    // 5. Fallback Logging: Identify new tag patterns in Group headers
+    const headerArea = node.querySelector('header, [data-testid="reel_header"]') || node;
+    const spans = Array.from(headerArea.querySelectorAll('span')).slice(0, 3);
+    if (spans.length > 0) {
+      console.log('[FR-NCF] Author not found. Header spans:', spans.map(s => s.innerHTML));
+    }
+
+    return null;
+  };
+
+  /**
    * Scrapes the DOM to find the creator name of the currently visible Reel.
    */
   const getCurrentCreatorFromDOM = () => {
-    const main = document.querySelector('div[role="main"]');
-    // Identify the video element most central to the viewport
     const videos = Array.from(document.querySelectorAll('div[role="main"] video'));
     const activeVideo = videos.find(v => {
       const rect = v.getBoundingClientRect();
       return rect.top >= -100 && rect.top < (win.innerHeight / 2);
     });
     
-    const activeReel = activeVideo?.closest('div[role="main"] > div > div') || main;
-    
-    if (!activeReel) return null;
+    if (!activeVideo) return null;
 
+    // 4. Parent Context: Use article/container to ensure we stay within the reel scope
+    const activeReel = activeVideo.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+    if (!activeReel) return null;
+    
     if (activeReel.innerText.includes('Suggested for you')) return 'Suggested for you';
 
-    const links = activeReel.querySelectorAll('a[role="link"][href*="/reels/"], a[role="link"][href*="/profile.php"], a[role="link"][href*="instagram.com"]');
-    for (const link of links) {
-      const text = (link.innerText || link.textContent || '').trim();
-      const isGeneric = ['See Owner Profile', 'Profile picture', 'Follow', 'Suggested', 'Sponsored'].some(s => text.includes(s));
-      if (text && text.length > 2 && !isGeneric) {
-        const cleaned = text.split('·').pop().trim();
-        if (cleaned && cleaned !== 'Follow' && cleaned.length < 60) return cleaned;
-      }
-    }
-    return null;
+    return getReelAuthor(activeReel);
   };
 
   // Create/Update the on-screen debug indicator
@@ -241,6 +397,7 @@
           STATS.isMinimized = !STATS.isMinimized;
           updateUI();
         } else if (target.id === 'fr-btn-block-user') {
+          const currentCreator = getCurrentCreatorFromDOM();
           if (currentCreator && confirm(`Block creator: "${currentCreator}"?`)) {
             BLOCKED_CREATORS.add(currentCreator);
             saveFilters();
@@ -249,6 +406,10 @@
               saveStats();
             }
             STATS.lastBlockedCreator = currentCreator;
+            
+            // Force override locks for manual action
+            STATS.isSkipping = false;
+            lastSkippedId = null; 
             updateUI();
             
             // Find the active video to pass to the skip function
@@ -256,7 +417,10 @@
               const rect = v.getBoundingClientRect();
               return rect.top >= -100 && rect.top < (win.innerHeight / 2);
             });
-            skipToNextReel(activeVideo);
+            if (currentActiveReelId) {
+              BANNED_VIDEO_IDS.add(currentActiveReelId);
+              evaluateSkipGate(true); // Force evaluation on manual click
+            } else { skipToNextReel(activeVideo); }
           } else if (!currentCreator) {
             flashError('No creator detected!');
           }
@@ -271,6 +435,22 @@
               GENRE_DATA[gName].creators.splice(index, 1);
             } else {
               GENRE_DATA[gName].creators.push(currentCreator);
+              if (GENRE_DATA[gName].blocked) {
+                // Force override locks for manual action
+                STATS.isSkipping = false;
+                lastSkippedId = null;
+
+                if (currentActiveReelId) BANNED_VIDEO_IDS.add(currentActiveReelId);
+                
+                const activeVideo = Array.from(document.querySelectorAll('video')).find(v => {
+                  const rect = v.getBoundingClientRect();
+                  return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+                });
+                
+                addToLog(currentCreator, 'Genre');
+                STATS.lastBlockedCreator = currentCreator;
+                skipToNextReel(activeVideo, true); // Force skip when genre is blocked
+              }
             }
             saveFilters();
             updateUI(); // Immediate visual feedback
@@ -454,7 +634,7 @@
               keywords: [...BLOCKED_KEYWORDS],
               allowed: [...ALLOWED_CREATORS],
               genres: GENRE_DATA,
-              version: '0.2.0'
+              version: GM_info.script.version
             };
             const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
@@ -548,24 +728,28 @@
       overflowY: STATS.isMinimized ? 'hidden' : 'auto'
     });
 
-    const version = '0.2.0';
-    const titleText = `R.Filter ${version} ✔️`;
+    const titleText = `R.Filter ${GM_info.script.version} ✔️`;
+    
+    // Dynamic Search status for UI
+    const searchingHtml = STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>';
+    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>`;
+    const lastPart = SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${STATS.lastBlockedCreator}</span>`;
+    const separator = (currPart && lastPart) ? ' | ' : '';
+    const diagnosticLine = (currPart || lastPart) ? (currPart + separator + lastPart + '<br>') : '';
 
     if (STATS.isMinimized) {
       const minStats = [];
       if (!SETTINGS.hideCounts) minStats.push(`BLKD: ${STATS.blocked}`);
       if (!SETTINGS.hideCurr) minStats.push(`CURR: ${currentCreator || 'None'}`);
+      
+      const minStatsHtml = minStats.length > 0 ? `<div style="font-size:9px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${minStats.join(' | ')}</div>` : '';
 
       ui.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <strong style="font-size:10px;">${titleText}</strong>
           <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:14px; padding:0 5px;" title="Restore">□</button>
         </div>
-        ${minStats.length > 0 ? `
-          <div style="font-size:9px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-            ${minStats.join(' | ')}
-          </div>
-        `}`;
+        ${minStatsHtml}`;
     } else {
     let genreHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px;"><strong>GENRES:</strong></div>';
     for (const name in GENRE_DATA) {
@@ -596,7 +780,7 @@
 
     let logHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; color:#aaa;"><strong>ACTIVITY LOG:</strong></div>';
     STATS.log.forEach(entry => {
-      logHtml += `<div style="font-size:9px; color:#ff4141; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${entry}</div>`;
+      logHtml += `<div style="font-size:9px; color:#ffff00; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${entry}</div>`;
     });
     
     const statsDisplay = SETTINGS.hideCounts ? '' : `
@@ -646,11 +830,15 @@
       obj.__typename === 'Video' || 
       obj.__typename === 'ShortFormVideoContext' ||
       obj.__typename === 'FBShortsReel' ||
+      obj.__typename === 'ExploreFeedItem' ||
+      obj.__typename === 'ReelPlaybackItem' ||
       obj.video_id !== undefined ||
+      obj.video_id_for_unit !== undefined ||
       obj.is_reel === true
     );
     
     if (isReel) {
+      const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
       // Try several common GraphQL paths for creator names
       const creatorName = (
         obj.owner?.name || obj.author?.name || obj.video_owner?.name || 
@@ -670,14 +858,15 @@
                          [...BLOCKED_KEYWORDS].some(keyword => description.includes(keyword.toLowerCase()));
 
       if (shouldBlock) {
-        if (!SETTINGS.hideCounts) {
-          STATS.blocked++;
-          saveStats();
+        if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
+          BANNED_VIDEO_IDS.add(videoId);
+          if (!SETTINGS.hideCounts) {
+            STATS.blocked++;
+            saveStats();
+          }
+          STATS.lastBlockedCreator = creatorName || 'Unknown';
+          addToLog(creatorName || 'Unknown', 'Network');
         }
-        STATS.lastBlockedCreator = creatorName || 'Unknown';
-        const reason = BLOCKED_CREATORS.has(creatorName) ? 'Creator' : 
-                       isInBlockedGenre ? 'Genre' : 'Keyword';
-        addToLog(creatorName || 'Unknown', `NET:${reason}`);
         
         console.log(`[FR-NCF] Filtered Reel from: ${creatorName}`);
         return null; // Nullifying the entry prevents the UI from rendering it
@@ -714,13 +903,13 @@
         try {
           const data = JSON.parse(chunk);
           const filteredData = processDataNode(data);
-          updateUI(); // Update UI whenever data is processed
           return filteredData ? JSON.stringify(filteredData) : null;
         } catch (e) {
           return chunk;
         }
       }).filter(c => c !== null);
 
+      updateUI();
       return prefix + filteredChunks.join('\n');
     } catch (err) {
       return text;
@@ -731,18 +920,18 @@
    * Intercepts XMLHttpRequest (XHR)
    */
   const interceptXHR = () => {
-    const send = win.XMLHttpRequest.prototype.send;
-    const open = win.XMLHttpRequest.prototype.open;
+    const originalSend = win.XMLHttpRequest.prototype.send;
+    const originalOpen = win.XMLHttpRequest.prototype.open;
 
     win.XMLHttpRequest.prototype.open = function(method, url) {
       this._url = url;
-      return open.apply(this, arguments);
+      return originalOpen.apply(this, arguments);
     };
 
     win.XMLHttpRequest.prototype.send = function() {
       // XHR modification is extremely limited in modern browsers for responseText.
       // We rely primarily on Fetch, but monitor XHR for debug.
-      return send.apply(this, arguments);
+      return originalSend.apply(this, arguments);
     };
   };
 
@@ -752,9 +941,12 @@
   const interceptFetch = () => {
     const originalFetch = win.fetch;
     win.fetch = async (...args) => {
-      const url = typeof args[0] === 'string' ? args[0] : args[0].url;
+      let url = args[0];
+      if (url instanceof Request) url = url.url;
+      if (url instanceof URL) url = url.href;
+      url = String(url || '');
 
-      if (!url || !url.includes('/api/graphql/')) {
+      if (!url.includes('/api/graphql/')) {
         return originalFetch(...args);
       }
 
@@ -803,6 +995,8 @@
   interceptFetch();
   interceptXHR();
 
+  win.addEventListener('load', initReelStateTracker);
+
   // Startup Audit
   console.log(`[FR-NCF] Audit: ${BLOCKED_CREATORS.size} creators, ${BLOCKED_KEYWORDS.size} keywords, ${Object.keys(GENRE_DATA).length} genres. HideStats: ${SETTINGS.hideCounts}`);
 
@@ -819,6 +1013,7 @@
     if (video && video.src !== STATS.currentVideoSrc) {
       STATS.currentVideoSrc = video.src;
       STATS.skipAttemptCount = 0; // Reset attempts when content successfully changes
+      STATS.authorRetryCount = 0; // Reset author search retries
       if (!SETTINGS.hideCounts) {
         STATS.total++;
         saveStats();
@@ -843,13 +1038,17 @@
       // Check keywords ONLY within the active reel to avoid false positives from preloaded reels
       const description = (activeReel?.innerText || '').toLowerCase();
       const isKeywordMatch = [...BLOCKED_KEYWORDS].some(kw => description.includes(kw.toLowerCase()));
+      
+      if ((isBlockedDirectly || isInBlockedGenre || isKeywordMatch) && currentActiveReelId) {
+        BANNED_VIDEO_IDS.add(currentActiveReelId);
+        evaluateSkipGate();
+      }
 
       if (isBlockedDirectly || isInBlockedGenre || isKeywordMatch) {
         const now = Date.now();
+        const isSameVideo = video.src === STATS.lastSkippedVideoSrc;
         const isSameCreator = currentCreator === STATS.lastSkippedCreator;
-
-        // Allow retry if skip failed (stuck on same creator for > 2 seconds)
-        if (!isSameCreator || (now - STATS.lastSkipTime > 2000)) {
+        if (!isSameVideo || (now - STATS.lastSkipTime > 2500)) {
           if (isSameCreator) STATS.skipAttemptCount++;
           
           STATS.lastSkippedCreator = currentCreator;
@@ -866,15 +1065,24 @@
           skipToNextReel(activeVideo);
         }
       }
+    } else if (win.location.href.includes('reel') && !currentCreator && video) {
+      // If creator is unknown, increment retry count to allow periodic rescans via Interval/Observer
+      if (STATS.authorRetryCount < 15) {
+        STATS.authorRetryCount++;
+      }
     }
   };
 
   // Use MutationObserver for near-instant detection when the DOM changes
-  const observer = new MutationObserver(checkAndEnforceSkip);
+  const observer = new MutationObserver((mutations) => {
+    if (mutations.some(m => m.target.closest('#fr-ncf-overlay') || m.target.id === 'fr-ncf-overlay')) return;
+    checkAndEnforceSkip();
+  });
   observer.observe(document, { subtree: true, childList: true });
 
-  // UI update loop (logic checks are now handled primarily by MutationObserver)
+  // Periodic scan loop to catch late-loading metadata or UI updates
   setInterval(() => {
+    checkAndEnforceSkip();
     updateUI();
   }, 500);
 
