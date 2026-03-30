@@ -2,9 +2,9 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.4.0
+// @version     0.4.1
 // @license     MIT
-// @author      Michael Nolan & Gemini Code Assist
+// @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
 // @run-at      document-start
 // @grant       GM_getValue
@@ -200,6 +200,7 @@
   /**
    * Optimized content discovery - focuses on most likely locations first.
    * Removed expensive React fiber traversal.
+   * ENHANCED: Logs discovered text for AI pattern analysis
    */
   const findReelAIContext = (reelNode) => {
     if (!reelNode) return null;
@@ -210,14 +211,19 @@
       return cachedAIContext;
     }
 
+    const discoveredTexts = [];
+
     // Fast path: Check video/image elements first (most common)
     const video = reelNode.querySelector('video');
     if (video) {
       const label = video.getAttribute('aria-label');
-      if (isAIGeneratedText(label)) {
-        cachedAIContext = label;
-        cachedAIContextId = nodeId;
-        return label;
+      if (label) {
+        discoveredTexts.push({ source: 'video[aria-label]', text: label });
+        if (isAIGeneratedText(label)) {
+          cachedAIContext = label;
+          cachedAIContextId = nodeId;
+          return label;
+        }
       }
     }
 
@@ -227,10 +233,13 @@
       const descElement = document.getElementById(descId);
       if (descElement) {
         const text = descElement.textContent?.trim();
-        if (text && (isAIGeneratedText(text) || text.length > 10)) {
-          cachedAIContext = text;
-          cachedAIContextId = nodeId;
-          return text;
+        if (text) {
+          discoveredTexts.push({ source: 'aria-describedby', text: text });
+          if (isAIGeneratedText(text) || text.length > 10) {
+            cachedAIContext = text;
+            cachedAIContextId = nodeId;
+            return text;
+          }
         }
       }
     }
@@ -239,10 +248,13 @@
     const images = reelNode.querySelectorAll('img[aria-label], div[role="img"][aria-label]');
     for (const el of images) {
       const label = el.getAttribute('aria-label');
-      if (isAIGeneratedText(label)) {
-        cachedAIContext = label;
-        cachedAIContextId = nodeId;
-        return label;
+      if (label) {
+        discoveredTexts.push({ source: 'img/div[aria-label]', text: label });
+        if (isAIGeneratedText(label)) {
+          cachedAIContext = label;
+          cachedAIContextId = nodeId;
+          return label;
+        }
       }
     }
 
@@ -250,11 +262,19 @@
     const captions = reelNode.querySelector('div[class*="caption"], div[class*="description"]');
     if (captions) {
       const text = captions.textContent?.trim();
-      if (text && (isAIGeneratedText(text) || text.length > 15)) {
-        cachedAIContext = text;
-        cachedAIContextId = nodeId;
-        return text;
+      if (text) {
+        discoveredTexts.push({ source: 'caption/description div', text: text });
+        if (isAIGeneratedText(text) || text.length > 15) {
+          cachedAIContext = text;
+          cachedAIContextId = nodeId;
+          return text;
+        }
       }
+    }
+
+    // DEBUG: Log discovered text that didn't match AI patterns for analysis
+    if (discoveredTexts.length > 0 && Math.random() < 0.1) {
+      console.log('[FR-NCF] DEBUG - Discovered text (not AI):', discoveredTexts);
     }
 
     cachedAIContext = null;
@@ -1386,10 +1406,15 @@ Script Version: ✓ Working
           STATS.lastSkipTime = now;
           
           if (isSameCreator) {
-            // Retrying same creator - only log every 3rd retry to reduce noise
+            // Retrying same creator - always track in analytics, but reduce activity log spam
             STATS.skipAttemptCount++;
-            if (STATS.skipAttemptCount % 3 === 0) {
-              addToLog(currentCreator, `DOM-Retry:${STATS.skipAttemptCount}`, 'dom');
+            const retryLogMsg = `DOM-Retry:${STATS.skipAttemptCount}`;
+            // Always add to blockedList for accurate analytics
+            addToLog(currentCreator, retryLogMsg, 'dom');
+            // But only show in activity log every 3rd attempt to reduce noise
+            if (STATS.skipAttemptCount % 3 !== 0) {
+              // Remove from activity log display to reduce spam, but keep in blockedList
+              STATS.log.shift();
             }
           } else {
             // First block attempt for this creator
