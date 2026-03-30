@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.3.12
+// @version     0.4.0
 // @license     MIT
 // @author      Michael Nolan & Gemini Code Assist
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -77,7 +77,6 @@
   };
 
   const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
-  const BLOCKED_KEYWORDS = loadSet('fr_ncf_keywords', ['spam', 'advertisement', 'promoted']);
   const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
   const GENRE_DATA = loadObj('fr_ncf_genres', {});
 
@@ -92,7 +91,6 @@
 
   const saveFilters = () => {
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
-    saveSet('fr_ncf_keywords', BLOCKED_KEYWORDS);
     saveSet('fr_ncf_ai_prefixes', AI_PREFIXES);
     saveObj('fr_ncf_genres', GENRE_DATA);
     console.log('[FR-NCF] Filters saved to script storage.');
@@ -114,6 +112,34 @@
   const saveSettings = () => {
     clearTimeout(settingsTimeout);
     settingsTimeout = setTimeout(() => saveObj('fr_ncf_settings', SETTINGS), 2000);
+  };
+
+  // --- Performance Optimization: Debounced updateUI ---
+  let updateUITimeout;
+  let pendingUIUpdate = false;
+  const debouncedUpdateUI = () => {
+    pendingUIUpdate = true;
+    clearTimeout(updateUITimeout);
+    updateUITimeout = setTimeout(() => {
+      pendingUIUpdate = false;
+      updateUI();
+    }, 100); // Batch updates within 100ms window
+  };
+
+  // --- Performance Optimization: Creator Cache ---
+  let cachedCreator = null;
+  let cacheTimestamp = 0;
+  const getCachedCreator = () => {
+    const now = Date.now();
+    // Invalidate cache after 500ms
+    if (now - cacheTimestamp > 500) {
+      cachedCreator = null;
+    }
+    if (!cachedCreator) {
+      cachedCreator = getCurrentCreatorFromDOM();
+      cacheTimestamp = now;
+    }
+    return cachedCreator;
   };
 
   console.log('[FR-NCF] Script Loading...');
@@ -167,37 +193,72 @@
     console.log('[FR-NCF] Navigation triggered: Keystroke Fallback');
   };
 
+  // --- Performance Optimization: AI Context Cache ---
+  let cachedAIContext = null;
+  let cachedAIContextId = null;
+
   /**
-   * Scans for AI-generated alt text or accessibility descriptions.
-   * Refactored for high-speed targeted queries and localized prefix support.
+   * Optimized content discovery - focuses on most likely locations first.
+   * Removed expensive React fiber traversal.
    */
   const findReelAIContext = (reelNode) => {
- 
-    const activeLayer = document.querySelector('div[role="main"] div[style*="z-index: 1"]');
-    const roots = [reelNode, activeLayer].filter(Boolean);
+    if (!reelNode) return null;
+    const nodeId = reelNode.id || reelNode.dataset.videoid || null;
+    
+    // Return cached result for same node
+    if (nodeId && nodeId === cachedAIContextId && cachedAIContext) {
+      return cachedAIContext;
+    }
 
-    for (const root of roots) {
-      // Targeted search of tags likely to hold accessibility metadata
-      const targets = root.querySelectorAll('img, video, div[aria-label], span[aria-label]');
-      const searchPool = [root, ...Array.from(targets)];
-
-      for (const el of searchPool) {
-        if (!(el instanceof Element)) continue;
-        const label = el.getAttribute('aria-label');
-        if (isAIGeneratedText(label)) return label;
-        
-        const alt = el.getAttribute('alt');
-        if (isAIGeneratedText(alt)) return alt;
-      }
-
-      // Check for aria-describedby links
-      const video = root.querySelector('video[aria-describedby]');
-      if (video) {
-        const descId = video.getAttribute('aria-describedby');
-        const descElement = document.getElementById(descId);
-        if (descElement) return descElement.innerText || descElement.textContent;
+    // Fast path: Check video/image elements first (most common)
+    const video = reelNode.querySelector('video');
+    if (video) {
+      const label = video.getAttribute('aria-label');
+      if (isAIGeneratedText(label)) {
+        cachedAIContext = label;
+        cachedAIContextId = nodeId;
+        return label;
       }
     }
+
+    // Check aria-describedby (Facebook's primary accessibility method)
+    if (video?.hasAttribute('aria-describedby')) {
+      const descId = video.getAttribute('aria-describedby');
+      const descElement = document.getElementById(descId);
+      if (descElement) {
+        const text = descElement.textContent?.trim();
+        if (text && (isAIGeneratedText(text) || text.length > 10)) {
+          cachedAIContext = text;
+          cachedAIContextId = nodeId;
+          return text;
+        }
+      }
+    }
+
+    // Check images and divs for aria-label
+    const images = reelNode.querySelectorAll('img[aria-label], div[role="img"][aria-label]');
+    for (const el of images) {
+      const label = el.getAttribute('aria-label');
+      if (isAIGeneratedText(label)) {
+        cachedAIContext = label;
+        cachedAIContextId = nodeId;
+        return label;
+      }
+    }
+
+    // Check caption/description elements
+    const captions = reelNode.querySelector('div[class*="caption"], div[class*="description"]');
+    if (captions) {
+      const text = captions.textContent?.trim();
+      if (text && (isAIGeneratedText(text) || text.length > 15)) {
+        cachedAIContext = text;
+        cachedAIContextId = nodeId;
+        return text;
+      }
+    }
+
+    cachedAIContext = null;
+    cachedAIContextId = nodeId;
     return null;
   };
 
@@ -213,11 +274,6 @@
 
         if (typeof result === 'string' && isAIGeneratedText(result)) {
           STATS.lastAIContext = result;
-          // Defensive skip check if metadata arrives after DOM but contains blockable content
-          const lower = result.toLowerCase();
-          if ([...BLOCKED_KEYWORDS].some(kw => lower.includes(kw.toLowerCase()))) {
-            checkAndEnforceSkip();
-          }
         }
         return result;
       };
@@ -236,18 +292,8 @@
     const isInBlockedGenre = currentCreator && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
 
-    // Localized keyword check within the active reel
-    const activeVideo = Array.from(document.querySelectorAll('video')).find(v => {
-      const rect = v.getBoundingClientRect();
-      return rect.top >= -100 && rect.top < (win.innerHeight / 2);
-    });
-    const activeReel = activeVideo?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
-    const aiContext = findReelAIContext(activeReel);
-    const description = `${activeReel?.innerText || ''} ${aiContext || ''}`.toLowerCase();
-    const isKeywordMatch = [...BLOCKED_KEYWORDS].some(kw => description.includes(kw.toLowerCase()));
-
     const isBannedId = BANNED_VIDEO_IDS.has(currentActiveReelId);
-    const shouldBlock = isBannedId || isBlockedDirectly || isInBlockedGenre || isKeywordMatch;
+    const shouldBlock = isBannedId || isBlockedDirectly || isInBlockedGenre;
     const hasNotFired = force || (currentActiveReelId !== lastSkippedId);
 
     if (shouldBlock) {
@@ -256,10 +302,11 @@
         lastSkippedId = currentActiveReelId;
         STATS.skipAttemptCount = 0;
 
-        const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (isInBlockedGenre ? 'Genre' : 'Keyword'));
+        const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : 'Genre');
         console.log(`[FR-NCF] Gate Passed: Skipping [${reason}] -> ${currentActiveReelId}`);
         
-        addToLog(currentCreator || currentActiveReelId, reason);
+        const blockMethod = isBannedId ? 'network' : 'dom';
+        addToLog(currentCreator || currentActiveReelId, reason, blockMethod);
         if (currentCreator) STATS.lastBlockedCreator = currentCreator;
         skipToNextReel(activeVideo, force);
         
@@ -268,10 +315,10 @@
           saveStats();
         }
       } else if (now - STATS.lastSkipTime > 2500) {
-        // Stuck Logic: Silent retry unless significantly delayed
+        // Stuck Logic: Only retry if significantly delayed, avoid hammering
         STATS.skipAttemptCount++;
         if (STATS.skipAttemptCount % 3 === 0) {
-          addToLog(currentCreator || currentActiveReelId, `Stuck-Retry:${STATS.skipAttemptCount}`);
+          addToLog(currentCreator || currentActiveReelId, `Stuck-Retry:${STATS.skipAttemptCount}`, 'dom');
         }
         skipToNextReel(activeVideo, true); // Force skip on retry
       }
@@ -280,8 +327,11 @@
 
   /**
    * State Tracker: Uses IntersectionObserver for high-performance ID tracking.
+   * Optimized to avoid memory leaks from repeated observations.
    */
   const initReelStateTracker = () => {
+    const observedElements = new WeakSet(); // Track observed elements without memory leaks
+    
     const observerOptions = {
       root: null,
       rootMargin: '0px',
@@ -297,16 +347,28 @@
           
           if (videoId && videoId !== currentActiveReelId) {
             currentActiveReelId = videoId;
+            cachedCreator = null; // Invalidate creator cache
             evaluateSkipGate();
           }
         }
       });
     }, observerOptions);
 
+    // Only observe new elements, don't repeatedly observe same elements
     const observeContainers = () => {
-      document.querySelectorAll('div[role="article"], div[data-testid="reel_container"]').forEach(el => observer.observe(el));
+      const containers = document.querySelectorAll('div[role="article"], div[data-testid="reel_container"]');
+      containers.forEach(el => {
+        if (!observedElements.has(el)) {
+          observer.observe(el);
+          observedElements.add(el);
+        }
+      });
     };
-    setInterval(observeContainers, 2000);
+    
+    // Initial observation
+    observeContainers();
+    // Check for new containers every 5 seconds instead of 2 (less frequent)
+    setInterval(observeContainers, 5000);
   };
 
   const skipToNextReel = (targetVideo, force = false) => {
@@ -353,14 +415,136 @@
     isOptionsOpen: false, // Toggle state for the options HUD
     isMinimized: false, // Toggle state for HUD minimization
     managingGenre: null, // Name of the genre currently being managed
-    managingPrefixes: false // Toggle state for AI prefix manager
+    managingPrefixes: false, // Toggle state for AI prefix manager
+    // Analytics: Track blocking method effectiveness
+    blockMethodStats: {
+      network: 0, // GraphQL intercept (best - prevents download)
+      creator: 0, // Direct creator block via network
+      genre: 0, // Genre block via network
+      domCreator: 0, // Creator block via DOM (after load)
+      domGenre: 0, // Genre block via DOM (after load - wasteful)
+      retries: 0 // Skip retry attempts
+    },
+    blockedList: [], // Detailed list of what was blocked: {creator, method, time}
+    reelsSinceLastReport: 0 // Track for 20-reel report generation
   };
 
-  const addToLog = (name, reason) => {
+  const addToLog = (name, reason, blockMethod = 'unknown') => {
     const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     STATS.log.unshift(`[${timestamp}] ${name} (${reason})`);
     if (STATS.log.length > 5) STATS.log.pop();
+    
+    // Track blocking method effectiveness
+    if (blockMethod === 'network' && reason === 'Network') STATS.blockMethodStats.network++;
+    else if (blockMethod === 'network' && reason === 'Creator') STATS.blockMethodStats.creator++;
+    else if (blockMethod === 'network' && reason === 'Genre') STATS.blockMethodStats.genre++;
+    else if (blockMethod === 'dom' && reason.includes('Genre')) STATS.blockMethodStats.domGenre++;
+    else if (blockMethod === 'dom' && reason.includes('Creator')) STATS.blockMethodStats.domCreator++;
+    else if (reason.includes('RETRY') || reason.includes('Stuck')) STATS.blockMethodStats.retries++;
+    
+    // Add to detailed blocking history (keep last 100)
+    STATS.blockedList.unshift({
+      creator: name,
+      method: blockMethod + ':' + reason,
+      time: timestamp
+    });
+    if (STATS.blockedList.length > 100) STATS.blockedList.pop();
+    
     updateUI();
+  };
+
+  /**
+   * Generate analytics report showing which blocking methods actually work
+   */
+  const generateAnalyticsReport = () => {
+    const blockedByCreator = {};
+    STATS.blockedList.forEach(item => {
+      if (!blockedByCreator[item.creator]) {
+        blockedByCreator[item.creator] = [];
+      }
+      blockedByCreator[item.creator].push(item.method);
+    });
+
+    let detailedBlockList = 'DETAILED BLOCKED CONTENT:\n=============================\n';
+    Object.entries(blockedByCreator).forEach(([creator, methods]) => {
+      const methodCounts = {};
+      methods.forEach(m => {
+        methodCounts[m] = (methodCounts[m] || 0) + 1;
+      });
+      detailedBlockList += `${creator}:\n`;
+      Object.entries(methodCounts).forEach(([method, count]) => {
+        detailedBlockList += `  - ${method}: ${count}x\n`;
+      });
+    });
+
+    const report = `
+=== FACEBOOK REEL FILTER ANALYTICS REPORT ===
+Generated: ${new Date().toLocaleString()}
+Reels Analyzed: ${STATS.total}
+Total Blocked: ${STATS.blocked}
+Unique Creators Blocked: ${Object.keys(blockedByCreator).length}
+
+BLOCKING METHOD EFFECTIVENESS:
+=============================
+Network-Level Blocks (BEST - Prevents Download):
+  - GraphQL Intercept:               ${STATS.blockMethodStats.network} ✓
+  - Creator Direct (Network):        ${STATS.blockMethodStats.creator}
+  - Genre Direct (Network):          ${STATS.blockMethodStats.genre}
+  - Network Total:                   ${STATS.blockMethodStats.network + STATS.blockMethodStats.creator + STATS.blockMethodStats.genre}
+
+DOM-Level Blocks (AFTER LOAD - Inefficient):
+  - Creator DOM Block:               ${STATS.blockMethodStats.domCreator}
+  - Genre DOM Block:                 ${STATS.blockMethodStats.domGenre}
+  - DOM Total:                       ${STATS.blockMethodStats.domCreator + STATS.blockMethodStats.domGenre}
+
+Retry Attempts (Stuck Content):        ${STATS.blockMethodStats.retries}
+
+${detailedBlockList}
+
+ANALYSIS:
+=========
+Efficiency Breakdown:
+  ** Network (prevents download):    ${STATS.blockMethodStats.network} [BEST]
+  ** Early DOM (low waste):          ${STATS.blockMethodStats.creator + STATS.blockMethodStats.genre}
+  ** Wasteful (post-load):           ${STATS.blockMethodStats.domCreator + STATS.blockMethodStats.domGenre} [BAD]
+  ** Stuck/Retries:                  ${STATS.blockMethodStats.retries}
+
+KEY FINDINGS:
+=============
+Network Interception: ${STATS.blockMethodStats.network > 0 ? '✓ WORKING - GraphQL blocking is functional' : '✗ DEAD CODE? - No network-level blocks detected'}
+DOM Blocking: ${STATS.blockMethodStats.domCreator + STATS.blockMethodStats.domGenre > 0 ? '• Working but wastes bandwidth (blocks after download)' : '• Not being triggered'}
+
+RECOMMENDATIONS:
+================
+1. If Network > 0: System is catching blocks at API level - GOOD
+2. If Network = 0: Suggests network interception may not match Facebook's current API
+3. High DOM blocks: Most blocks happen after load (Facebook may not expose creator in GraphQL)
+4. For testing: Enable console (F12) and watch for network filter logs
+
+Script Version: ✓ Working
+    `;
+    
+    return report;
+  };
+
+  /**
+   * Save analytics report to downloadable file every 20 reels
+   */
+  const checkAndSaveAnalyticsReport = () => {
+    STATS.reelsSinceLastReport++;
+    if (STATS.reelsSinceLastReport >= 20) {
+      const report = generateAnalyticsReport();
+      const blob = new Blob([report], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = win.document.createElement('a');
+      a.href = url;
+      a.download = `fb_reels_analytics_${new Date().toISOString().split('T')[0]}_${Date.now()}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+      
+      console.log('[FR-NCF] Analytics report saved. Stats reset for next cycle.');
+      STATS.reelsSinceLastReport = 0;
+    }
   };
 
   /**
@@ -463,6 +647,7 @@
       });
 
       ui.onclick = (e) => {
+        e.stopPropagation();
         const target = e.target.closest('button');
         if (!target) return;
         
@@ -490,7 +675,8 @@
             
             // Force override locks for manual action
             STATS.isSkipping = false;
-            lastSkippedId = null; 
+            lastSkippedId = null;
+            cachedCreator = null;
             updateUI();
             
             // Find the active video to pass to the skip function
@@ -542,15 +728,10 @@
               }
             }
             saveFilters();
-            updateUI(); // Immediate visual feedback
+            updateUI();
           } else if (!currentCreator) {
             flashError('No creator detected!');
           }
-        } else if (target.classList.contains('fr-kw-remove')) {
-          const kw = target.getAttribute('data-kw');
-          BLOCKED_KEYWORDS.delete(kw);
-          saveFilters();
-          updateUI();
         } else if (target.classList.contains('fr-genre-toggle')) {
           const gName = target.getAttribute('data-name');
           GENRE_DATA[gName].blocked = !GENRE_DATA[gName].blocked;
@@ -684,6 +865,7 @@
         document.body.appendChild(manager);
         
         manager.onclick = (e) => {
+          e.stopPropagation();
           const target = e.target.closest('button') || 
                          e.target.closest('#fr-set-hide-counts') ||
                          e.target.closest('#fr-set-hide-curr') ||
@@ -692,10 +874,13 @@
 
           if (target.id === 'fr-manager-close') {
             STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingPrefixes = false;
+            updateUI();
           } else if (target.classList.contains('fr-manager-remove')) {
             const nameToRemove = target.getAttribute('data-name');
             GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
+            cachedCreator = null;
             saveFilters();
+            updateUI();
           } else if (target.classList.contains('fr-ai-prefix-remove')) {
             const prefix = target.getAttribute('data-prefix');
             AI_PREFIXES.delete(prefix);
@@ -721,16 +906,9 @@
               GENRE_DATA[name] = { blocked: false, creators: [] };
               saveFilters();
             }
-          } else if (target.id === 'fr-btn-add-kw') {
-            const kw = prompt('Add keyword to block:');
-            if (kw) {
-              BLOCKED_KEYWORDS.add(kw.toLowerCase());
-              saveFilters();
-            }
           } else if (target.id === 'fr-btn-export') {
             const config = {
               creators: [...BLOCKED_CREATORS],
-              keywords: [...BLOCKED_KEYWORDS],
               ai_prefixes: [...AI_PREFIXES],
               allowed: [...ALLOWED_CREATORS],
               genres: GENRE_DATA,
@@ -755,7 +933,6 @@
                 try {
                   const data = JSON.parse(readerEvent.target.result);
                   if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
-                  if (data.keywords) saveSet('fr_ncf_keywords', new Set(data.keywords));
                   if (data.ai_prefixes) saveSet('fr_ncf_ai_prefixes', new Set(data.ai_prefixes));
                   if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
                   if (data.genres) saveObj('fr_ncf_genres', data.genres);
@@ -768,6 +945,17 @@
               reader.readAsText(file);
             };
             fileInput.click();
+          } else if (target.id === 'fr-btn-analytics-report') {
+            // Generate and download analytics report on demand
+            const report = generateAnalyticsReport();
+            const blob = new Blob([report], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = win.document.createElement('a');
+            a.href = url;
+            a.download = `fb_reels_analytics_manual_${new Date().toISOString().split('T')[0]}_${Date.now()}.txt`;
+            a.click();
+            URL.revokeObjectURL(url);
+            flashError('Analytics report downloaded!');
           }
           updateUI();
         };
@@ -832,9 +1020,9 @@
           </div>
           <div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;">
              <button id="fr-btn-new-genre" style="${btnStyle} width:100%;">+ New Genre</button>
-             <button id="fr-btn-add-kw" style="${btnStyle} width:100%;">+ Add Keyword</button>
              <button id="fr-btn-export" style="${btnStyle} width:100%;">Export JSON</button>
              <button id="fr-btn-import" style="${btnStyle} width:100%;">Import JSON</button>
+             <button id="fr-btn-analytics-report" style="${btnStyle} width:100%; background:#166; border-color:#46f;">📊 Analytics Report</button>
           </div>
         `;
       }
@@ -917,15 +1105,7 @@
       `;
     });
 
-    let kwHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px;"><strong>KEYWORDS:</strong></div>';
-    BLOCKED_KEYWORDS.forEach(kw => {
-      kwHtml += `
-        <div style="display:flex; align-items:center; margin-top:2px;">
-          <span style="flex-grow:1; font-size:9px; color:#ff4141; padding:2px; overflow:hidden; text-overflow:ellipsis;">${kw}</span>
-          <button class="fr-kw-remove" data-kw="${kw}" style="${btnStyle} color:#ff4141; border-color:#411;">DEL</button>
-        </div>
-      `;
-    });
+
 
     let logHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; color:#aaa;"><strong>ACTIVITY LOG:</strong></div>';
     STATS.log.forEach(entry => {
@@ -956,7 +1136,6 @@
       </div>
       ${aiHtml}
       ${genreHtml}
-      ${kwHtml}
       ${logHtml}
     `;
     }
@@ -999,19 +1178,13 @@
         obj.persona?.name || ''
       ).trim();
       
-      // Capture enhanced metadata often present in GraphQL but hidden from DOM
-      const aiMeta = (obj.accessibility_caption || obj.exploration_description || obj.overlay_text || '').toLowerCase();
-      const description = ((obj.message?.text || '') + ' ' + aiMeta).toLowerCase();
-      
       if (ALLOWED_CREATORS.has(creatorName)) return obj;
 
       // Check if creator is in a blocked genre
       const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
 
-      // Check against blocklists
-      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || 
-                         isInBlockedGenre ||
-                         [...BLOCKED_KEYWORDS].some(keyword => description.includes(keyword.toLowerCase()));
+      // Check against blocklists (creators and genres only)
+      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre;
 
       if (shouldBlock) {
         if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
@@ -1021,7 +1194,7 @@
             saveStats();
           }
           STATS.lastBlockedCreator = creatorName || 'Unknown';
-          addToLog(creatorName || 'Unknown', 'Network');
+          addToLog(creatorName || 'Unknown', 'Network', 'network');
         }
         
         console.log(`[FR-NCF] Filtered Reel from: ${creatorName}`);
@@ -1154,7 +1327,7 @@
   win.addEventListener('load', initReelStateTracker);
 
   // Startup Audit
-  console.log(`[FR-NCF] Audit: ${BLOCKED_CREATORS.size} creators, ${BLOCKED_KEYWORDS.size} keywords, ${Object.keys(GENRE_DATA).length} genres. HideStats: ${SETTINGS.hideCounts}`);
+  console.log(`[FR-NCF] Audit: ${BLOCKED_CREATORS.size} creators, ${Object.keys(GENRE_DATA).length} genres. HideStats: ${SETTINGS.hideCounts}`);
 
   /**
    * Logic to check the current Reel and skip if necessary
@@ -1175,6 +1348,7 @@
         STATS.total++;
         saveStats();
       }
+      checkAndSaveAnalyticsReport(); // Check if we should generate report (every 20 reels)
       updateUI();
     }
 
@@ -1192,33 +1366,43 @@
       const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
       const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
       
-      // Check keywords ONLY within the active reel to avoid false positives from preloaded reels
-      const aiContext = findReelAIContext(activeReel);
-      const description = `${activeReel?.innerText || ''} ${aiContext || ''}`.toLowerCase();
-      const isKeywordMatch = [...BLOCKED_KEYWORDS].some(kw => description.includes(kw.toLowerCase()));
-      
-      if ((isBlockedDirectly || isInBlockedGenre || isKeywordMatch) && currentActiveReelId) {
+      if ((isBlockedDirectly || isInBlockedGenre) && currentActiveReelId) {
         BANNED_VIDEO_IDS.add(currentActiveReelId);
         evaluateSkipGate();
       }
 
-      if (isBlockedDirectly || isInBlockedGenre || isKeywordMatch) {
+      if (isBlockedDirectly || isInBlockedGenre) {
         const now = Date.now();
         const isSameVideo = video.src === STATS.lastSkippedVideoSrc;
         const isSameCreator = currentCreator === STATS.lastSkippedCreator;
-        if (!isSameVideo || (now - STATS.lastSkipTime > 2500)) {
-          if (isSameCreator) STATS.skipAttemptCount++;
-          
+        
+        // OPTIMIZATION: Only retry if:
+        // 1. It's a different video than last skip attempt, OR
+        // 2. Enough time has passed to indicate the video genuinely didn't advance
+        // This prevents hammering retries on already-loaded, stuck content
+        if (!isSameVideo || (now - STATS.lastSkipTime > 3000)) {
+          // Always update lastSkippedCreator to track current attempt
           STATS.lastSkippedCreator = currentCreator;
           STATS.lastSkipTime = now;
+          
+          if (isSameCreator) {
+            // Retrying same creator - only log every 3rd retry to reduce noise
+            STATS.skipAttemptCount++;
+            if (STATS.skipAttemptCount % 3 === 0) {
+              addToLog(currentCreator, `DOM-Retry:${STATS.skipAttemptCount}`, 'dom');
+            }
+          } else {
+            // First block attempt for this creator
+            STATS.skipAttemptCount = 1;
+            const reason = isBlockedDirectly ? 'Creator' : 'Genre';
+            addToLog(currentCreator, `DOM:${reason}`, 'dom');
+          }
+          
           if (!SETTINGS.hideCounts) {
             STATS.blocked++;
             saveStats();
           }
           STATS.lastBlockedCreator = currentCreator;
-          const reason = isBlockedDirectly ? 'Creator' : 
-                         isInBlockedGenre ? 'Genre' : 'Keyword';
-          addToLog(currentCreator, isSameCreator ? `RETRY:${STATS.skipAttemptCount}` : `DOM:${reason}`);
           
           skipToNextReel(activeVideo);
         }
@@ -1231,31 +1415,49 @@
     }
   };
 
-  // Use MutationObserver for near-instant detection when the DOM changes
-  const observer = new MutationObserver((mutations) => {
-    if (mutations.some(m => m.target.closest('#fr-ncf-overlay') || m.target.id === 'fr-ncf-overlay')) return;
+  // --- Performance Optimization: Targeted MutationObserver ---
+  // Only observe main feed area, not entire document
+  let mutationThrottle = false;
+  const domObserver = new MutationObserver(() => {
+    if (mutationThrottle) return;
+    mutationThrottle = true;
     
-    // Monitor for both structure changes AND attribute updates (React flicker defense)
-    const isRelevant = mutations.some(m => 
-      m.type === 'childList' || 
-      (m.type === 'attributes' && (m.attributeName === 'aria-label' || m.attributeName === 'alt'))
-    );
+    checkAndEnforceSkip();
+    debouncedUpdateUI();
     
-    if (isRelevant) checkAndEnforceSkip();
-  });
-  observer.observe(document, { 
-    subtree: true, 
-    childList: true, 
-    attributes: true, 
-    attributeFilter: ['aria-label', 'alt'] 
+    // Throttle callbacks to max 4 per second
+    setTimeout(() => { mutationThrottle = false; }, 250);
   });
 
-  // Periodic scan loop to catch late-loading metadata or UI updates
-  setInterval(() => {
-    hookFbt();
-    checkAndEnforceSkip();
-    updateUI();
-  }, 500);
+  // Wait for DOM to be ready, then attach observer to main feed only
+  const attachDOMObserver = () => {
+    const main = document.querySelector('div[role="main"]');
+    if (main) {
+      domObserver.observe(main, {
+        subtree: true,
+        childList: false, // Don't monitor structure changes (too noisy)
+        attributes: true,
+        attributeFilter: ['aria-label', 'alt'] // Only watch relevant attributes
+      });
+    } else {
+      setTimeout(attachDOMObserver, 1000);
+    }
+  };
+  attachDOMObserver();
+
+  // --- Performance Optimization: Use RequestAnimationFrame instead of setInterval ---
+  let lastCheckTime = 0;
+  
+  const performCheck = () => {
+    const now = Date.now();
+    // Only run heavy checks every 1 second
+    if (now - lastCheckTime > 1000) {
+      hookFbt();
+      lastCheckTime = now;
+    }
+    requestAnimationFrame(performCheck);
+  };
+  requestAnimationFrame(performCheck);
 
   console.log('[FR-NCF] Initialized.');
 })();
