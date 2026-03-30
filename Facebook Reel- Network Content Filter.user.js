@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.4.1
+// @version     0.4.3
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -87,7 +87,15 @@
   
   // Persistent stats and settings
   const PERSISTENT_STATS = loadObj('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0 });
-  const SETTINGS = loadObj('fr_ncf_settings', { hideCounts: false, hideCurr: false, hideLast: false, genreSortMode: 0, genreDenseMode: false });
+  const SETTINGS = loadObj('fr_ncf_settings', { 
+    hideCounts: false, 
+    hideCurr: false, 
+    hideLast: false, 
+    genreSortMode: 0, 
+    genreDenseMode: false,
+    debugMode: false,  // NEW: 0.4.2 - Debug mode for AI pattern discovery
+    analyticsEnabled: false  // NEW: 0.4.2 - Toggle auto-save of blocking analytics (off by default)
+  });
 
   const saveFilters = () => {
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
@@ -204,82 +212,271 @@
    */
   const findReelAIContext = (reelNode) => {
     if (!reelNode) return null;
-    const nodeId = reelNode.id || reelNode.dataset.videoid || null;
+    const nodeId = reelNode.id || reelNode.dataset.videoid || reelNode.getAttribute('data-video-id') || null;
     
     // Return cached result for same node
-    if (nodeId && nodeId === cachedAIContextId && cachedAIContext) {
+    if (nodeId && nodeId === cachedAIContextId) {
       return cachedAIContext;
     }
 
+    let bestAIContext = null;
     const discoveredTexts = [];
+    const seenTexts = new Set(); // Prevent duplicates
 
-    // Fast path: Check video/image elements first (most common)
+    // Helper to add unique discovered text
+    const addDiscovery = (source, text, isAI) => {
+      if (!text || text.length < 3 || seenTexts.has(text)) return;
+      seenTexts.add(text);
+      discoveredTexts.push({ source, text, isAI });
+      if (isAI && (!bestAIContext || text.length > bestAIContext.length)) bestAIContext = text;
+    };
+
+    // SOURCE 1: Video element attributes
     const video = reelNode.querySelector('video');
     if (video) {
-      const label = video.getAttribute('aria-label');
-      if (label) {
-        discoveredTexts.push({ source: 'video[aria-label]', text: label });
-        if (isAIGeneratedText(label)) {
-          cachedAIContext = label;
-          cachedAIContextId = nodeId;
-          return label;
-        }
+      if (video.getAttribute('aria-label')) {
+        const isAI = isAIGeneratedText(video.getAttribute('aria-label'));
+        addDiscovery('video[aria-label]', video.getAttribute('aria-label'), isAI);
+      }
+      if (video.getAttribute('title')) {
+        const isAI = isAIGeneratedText(video.getAttribute('title'));
+        addDiscovery('video[title]', video.getAttribute('title'), isAI);
       }
     }
 
-    // Check aria-describedby (Facebook's primary accessibility method)
+    // SOURCE 2: aria-describedby (Official accessibility descriptions)
     if (video?.hasAttribute('aria-describedby')) {
-      const descId = video.getAttribute('aria-describedby');
-      const descElement = document.getElementById(descId);
-      if (descElement) {
-        const text = descElement.textContent?.trim();
-        if (text) {
-          discoveredTexts.push({ source: 'aria-describedby', text: text });
-          if (isAIGeneratedText(text) || text.length > 10) {
-            cachedAIContext = text;
-            cachedAIContextId = nodeId;
-            return text;
+      const descIds = video.getAttribute('aria-describedby').split(' ');
+      for (const descId of descIds) {
+        const descElement = document.getElementById(descId.trim());
+        if (descElement) {
+          const text = descElement.textContent?.trim();
+          if (text && text.length > 3) {
+            const isAI = isAIGeneratedText(text);
+            addDiscovery('aria-describedby', text, isAI);
           }
         }
       }
     }
 
-    // Check images and divs for aria-label
-    const images = reelNode.querySelectorAll('img[aria-label], div[role="img"][aria-label]');
-    for (const el of images) {
-      const label = el.getAttribute('aria-label');
-      if (label) {
-        discoveredTexts.push({ source: 'img/div[aria-label]', text: label });
-        if (isAIGeneratedText(label)) {
-          cachedAIContext = label;
-          cachedAIContextId = nodeId;
-          return label;
+    // SOURCE 3: aria-labelledby (Another accessibility layer)
+    if (video?.hasAttribute('aria-labelledby')) {
+      const labelIds = video.getAttribute('aria-labelledby').split(' ');
+      for (const labelId of labelIds) {
+        const labelElement = document.getElementById(labelId.trim());
+        if (labelElement) {
+          const text = labelElement.textContent?.trim();
+          if (text && text.length > 3) {
+            const isAI = isAIGeneratedText(text);
+            addDiscovery('aria-labelledby', text, isAI);
+          }
         }
       }
     }
 
-    // Check caption/description elements
-    const captions = reelNode.querySelector('div[class*="caption"], div[class*="description"]');
-    if (captions) {
-      const text = captions.textContent?.trim();
-      if (text) {
-        discoveredTexts.push({ source: 'caption/description div', text: text });
-        if (isAIGeneratedText(text) || text.length > 15) {
-          cachedAIContext = text;
-          cachedAIContextId = nodeId;
-          return text;
+    // SOURCE 4: ALL elements with aria-label (cast wide net)
+    const allAriaLabels = reelNode.querySelectorAll('[aria-label]');
+    for (const el of allAriaLabels) {
+      if (el === video) continue; // Already checked
+      const label = el.getAttribute('aria-label')?.trim();
+      if (label && label.length > 3) {
+        const isAI = isAIGeneratedText(label);
+        const elementTag = el.tagName.toLowerCase();
+        addDiscovery(`${elementTag}[aria-label]`, label, isAI);
+      }
+    }
+
+    // SOURCE 5: Source elements (picture > source, svg > title, etc.)
+    const sourceElements = reelNode.querySelectorAll('source, svg title, svg desc');
+    for (const el of sourceElements) {
+      const text = (el.getAttribute('alt') || el.textContent)?.trim();
+      if (text && text.length > 3) {
+        const isAI = isAIGeneratedText(text);
+        addDiscovery(`${el.tagName.toLowerCase()}[content]`, text, isAI);
+      }
+    }
+
+    // SOURCE 6: All img elements (alt, title, aria-label)
+    const allImages = reelNode.querySelectorAll('img');
+    for (const img of allImages) {
+      const alt = img.getAttribute('alt')?.trim();
+      const title = img.getAttribute('title')?.trim();
+      const ariaLabel = img.getAttribute('aria-label')?.trim();
+      
+      if (alt && alt.length > 3) {
+        const isAI = isAIGeneratedText(alt);
+        addDiscovery('img[alt]', alt, isAI);
+      }
+      if (title && title.length > 3) {
+        const isAI = isAIGeneratedText(title);
+        addDiscovery('img[title]', title, isAI);
+      }
+      if (ariaLabel && ariaLabel.length > 3) {
+        const isAI = isAIGeneratedText(ariaLabel);
+        addDiscovery('img[aria-label]', ariaLabel, isAI);
+      }
+    }
+
+    // SOURCE 7: Text near video (captions, descriptions, overlays)
+    const captionElements = reelNode.querySelectorAll(
+      'div[class*="caption"], ' +
+      'div[class*="description"], ' +
+      'div[class*="overlay"], ' +
+      'div[class*="text"], ' +
+      'p[class*="caption"], ' +
+      'span[class*="description"]'
+    );
+    for (const el of captionElements) {
+      const text = el.textContent?.trim();
+      if (text && text.length > 5 && !text.includes('Block') && !text.includes('Follow')) {
+        const isAI = isAIGeneratedText(text);
+        addDiscovery(`${el.tagName.toLowerCase()}[${el.className.substring(0, 15)}}]`, text, isAI);
+      }
+    }
+
+    // SOURCE 8: All data-* attributes on any element
+    const allDataAttrs = reelNode.querySelectorAll('[data-desc], [data-description], [data-content], [data-text], [data-caption], [data-alt], [data-label]');
+    for (const el of allDataAttrs) {
+      const text = (
+        el.getAttribute('data-desc') || 
+        el.getAttribute('data-description') || 
+        el.getAttribute('data-content') || 
+        el.getAttribute('data-text') ||
+        el.getAttribute('data-caption') ||
+        el.getAttribute('data-alt') ||
+        el.getAttribute('data-label')
+      )?.trim();
+      if (text && text.length > 3) {
+        const isAI = isAIGeneratedText(text);
+        const attrName = Array.from(el.attributes).find(attr => attr.name.startsWith('data-'))?.name;
+        addDiscovery(`data[${attrName}]`, text, isAI);
+      }
+    }
+
+    // SOURCE 9: Title attributes on any element
+    const allWithTitle = reelNode.querySelectorAll('[title]');
+    for (const el of allWithTitle) {
+      if (el === video) continue; // Already checked
+      const title = el.getAttribute('title')?.trim();
+      if (title && title.length > 3 && !title.includes('http') && !title.includes('timestamp')) {
+        const isAI = isAIGeneratedText(title);
+        addDiscovery(`${el.tagName.toLowerCase()}[title]`, title, isAI);
+      }
+    }
+
+    // SOURCE 10: Placeholder, value, and content attributes
+    const inputElements = reelNode.querySelectorAll('input[placeholder], textarea');
+    for (const el of inputElements) {
+      const placeholder = el.getAttribute('placeholder')?.trim();
+      const value = el.value?.trim();
+      
+      if (placeholder && placeholder.length > 3) {
+        const isAI = isAIGeneratedText(placeholder);
+        addDiscovery('input[placeholder]', placeholder, isAI);
+      }
+      if (value && value.length > 3 && !value.includes('http')) {
+        const isAI = isAIGeneratedText(value);
+        addDiscovery(`${el.tagName.toLowerCase()}[value]`, value, isAI);
+      }
+    }
+
+    // SOURCE 11: Scan for text in hidden descriptions or metadata divs
+    const hiddenDescText = reelNode.querySelectorAll('div[style*="display:none"], div[hidden], div[aria-hidden="false"]');
+    for (const el of hiddenDescText) {
+      // Only grab if not just CSS classes or code
+      const text = el.textContent?.trim();
+      if (text && text.length > 10 && text.length < 500 && !text.includes('{') && !text.includes('<')) {
+        const isAI = isAIGeneratedText(text);
+        addDiscovery(`hidden_div[${el.className.substring(0, 10)}]`, text, isAI);
+      }
+    }
+
+    // SOURCE 12: Scan nearby elements for video descriptions (also stream to live view)
+    if (video) {
+      const parent = video.parentElement?.parentElement; // Go up 2 levels
+      if (parent) {
+        const nearbyText = parent.querySelectorAll('div, span, p');
+        for (const el of nearbyText) {
+          // Skip if element contains the video or interactive elements
+          if (el.contains(video) || el.querySelector('button, a, input')) continue;
+          
+          const text = el.textContent?.trim();
+          if (text && text.length > 8 && text.length < 300) {
+            // Filter out UI chrome
+            if (text.match(/^(like|comment|share|report|save|more|follow|block|mute|help|send|view)/i)) continue;
+            
+            const isAI = isAIGeneratedText(text);
+            const sourceTag = `nearby_${el.tagName.toLowerCase()}`;
+            addDiscovery(sourceTag, text, isAI);
+            
+            // ALSO: Stream to live text view for real-time monitoring
+            // Focus on human content (descriptions) as requested by user
+            if (!isAI) {
+              const entry = `[${sourceTag}] • Human: ${text.substring(0, 150)}${text.length > 150 ? '...' : ''}`;
+              // Prevent exact duplicate entries from flooding the scroll view
+              if (!STATS.discoveredTextStream.includes(entry)) {
+                STATS.discoveredTextStream.push(entry);
+                if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
+              }
+            }
+          }
         }
       }
     }
 
-    // DEBUG: Log discovered text that didn't match AI patterns for analysis
-    if (discoveredTexts.length > 0 && Math.random() < 0.1) {
-      console.log('[FR-NCF] DEBUG - Discovered text (not AI):', discoveredTexts);
+    // Track pattern frequency and sources (Phase 1 analytics)
+    if (discoveredTexts.length > 0) {
+      discoveredTexts.forEach(item => {
+        // Track source frequency
+        STATS.sourceFrequency[item.source] = (STATS.sourceFrequency[item.source] || 0) + 1;
+        
+        // Extract patterns: first word, opening phrase (useful for AI prefix detection)
+        const words = item.text.split(' ').slice(0, 3).join(' ');
+        const key = item.isAI ? `[AI] ${words}` : `[HUMAN] ${words}`;
+        STATS.patternFrequency[key] = (STATS.patternFrequency[key] || 0) + 1;
+        
+        // Store in harvested texts for export/analysis
+        STATS.harvestedTexts.unshift({ text: item.text, source: item.source, isAI: item.isAI, time: Date.now() });
+        if (STATS.harvestedTexts.length > 200) STATS.harvestedTexts.pop();
+      });
     }
 
-    cachedAIContext = null;
+    // DEBUG: Log with debug mode for intensive analysis (or 5% sampling in normal mode)
+    if (SETTINGS.debugMode || (discoveredTexts.length > 0 && Math.random() < 0.05)) {
+      console.log('[FR-NCF] Pattern Discovery (12 sources - comprehensive):', discoveredTexts.length > 0 ? discoveredTexts : 'No text found');
+    }
+
+    cachedAIContext = bestAIContext;
     cachedAIContextId = nodeId;
-    return null;
+    return bestAIContext;
+  };
+
+  /**
+   * Hook console.log to store messages for debug console window (new v0.4.2)
+   */
+  const hookConsole = () => {
+    if (!win.console._isNCFHooked) {
+      const originalLog = win.console.log;
+      win.console.log = function(...args) {
+        originalLog.apply(console, args);
+        
+        // Store to STATS for console HUD display
+        const msg = args.map(arg => {
+          if (typeof arg === 'object') {
+            try { return JSON.stringify(arg); } catch { return String(arg); }
+          }
+          return String(arg);
+        }).join(' ');
+        
+        // Only store NCF-related logs
+        if (msg.includes('[FR-NCF]')) {
+          const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          STATS.consoleLogs.push(`[${timestamp}] ${msg}`);
+          if (STATS.consoleLogs.length > 100) STATS.consoleLogs.shift();
+        }
+      };
+      win.console._isNCFHooked = true;
+    }
   };
 
   /**
@@ -308,7 +505,7 @@
   const evaluateSkipGate = (force = false) => {
     if (!currentActiveReelId || (STATS.isSkipping && !force)) return;
 
-    const currentCreator = getCurrentCreatorFromDOM();
+    const currentCreator = getCachedCreator();
     const isInBlockedGenre = currentCreator && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
 
@@ -394,6 +591,7 @@
   const skipToNextReel = (targetVideo, force = false) => {
     if (STATS.isSkipping && !force) return;
     STATS.isSkipping = true;
+    cachedCreator = null;
     STATS.lastSkipTime = Date.now();
 
     if (targetVideo) {
@@ -436,6 +634,10 @@
     isMinimized: false, // Toggle state for HUD minimization
     managingGenre: null, // Name of the genre currently being managed
     managingPrefixes: false, // Toggle state for AI prefix manager
+    isConsoleOpen: false, // Toggle state for console HUD window (new v0.4.2)
+    consoleLogs: [], // Store console logs for display (last 100)
+    discoveredTextStream: [], // Live stream of discovered nearby/descriptive text (new v0.4.2)
+    consoleMode: 'logs', // Toggle between 'logs' and 'text' view
     // Analytics: Track blocking method effectiveness
     blockMethodStats: {
       network: 0, // GraphQL intercept (best - prevents download)
@@ -446,7 +648,11 @@
       retries: 0 // Skip retry attempts
     },
     blockedList: [], // Detailed list of what was blocked: {creator, method, time}
-    reelsSinceLastReport: 0 // Track for 20-reel report generation
+    reelsSinceLastReport: 0, // Track for 20-reel report generation
+    // Phase 1: Pattern Discovery (new in v0.4.2)
+    patternFrequency: {}, // Track text patterns: {"[AI] Pattern": count, "[HUMAN] Pattern": count}
+    sourceFrequency: {}, // Track which text sources yield content: {"source": count}
+    harvestedTexts: [] // Store all discovered texts for analysis (last 200)
   };
 
   const addToLog = (name, reason, blockMethod = 'unknown') => {
@@ -548,9 +754,78 @@ Script Version: ✓ Working
   };
 
   /**
-   * Save analytics report to downloadable file every 20 reels
+   * Generate pattern frequency analysis report (Phase 1 - NEW v0.4.2)
+   * Returns detailed text pattern discovery analysis
+   */
+  const generatePatternReport = () => {
+    const sortedPatterns = Object.entries(STATS.patternFrequency)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 50);
+    
+    const sortedSources = Object.entries(STATS.sourceFrequency)
+      .sort((a, b) => b[1] - a[1]);
+
+    let patternList = 'TOP TEXT PATTERNS (Last 50):\n=============================\n';
+    sortedPatterns.forEach(([pattern, count]) => {
+      patternList += `${count}x - ${pattern}\n`;
+    });
+
+    let sourceList = 'TEXT SOURCE FREQUENCY:\n=============================\n';
+    sortedSources.forEach(([source, count]) => {
+      sourceList += `${count}x - ${source}\n`;
+    });
+
+    const aiVsHumanStats = {
+      aiPatterns: sortedPatterns.filter(p => p[0].includes('[AI]')).length,
+      humanPatterns: sortedPatterns.filter(p => p[0].includes('[HUMAN]')).length
+    };
+
+    const report = `
+=== FACEBOOK REEL FILTER - AI PATTERN DISCOVERY REPORT ===
+Generated: ${new Date().toLocaleString()}
+Phase: 1 - Text Harvest & Pattern Analysis
+
+SUMMARY:
+========
+Total Patterns Detected: ${Object.keys(STATS.patternFrequency).length}
+Total Text Sources Found: ${Object.keys(STATS.sourceFrequency).length}
+Total Texts Harvested: ${STATS.harvestedTexts.length}
+AI Patterns: ${aiVsHumanStats.aiPatterns}
+Human Patterns: ${aiVsHumanStats.humanPatterns}
+
+${sourceList}
+
+${patternList}
+
+RECENT DISCOVERED TEXTS (Last 10):
+==================================
+${STATS.harvestedTexts.slice(0, 10).map(t => `[${t.source}] ${t.isAI ? '✓ AI' : '• Human'}: ${t.text.substring(0, 80)}...`).join('\n')}
+
+ACTION ITEMS:
+=============
+1. Review top patterns - which are real AI descriptions?
+2. Update AI_PREFIXES config with discovered patterns
+3. Run on 100+ more reels for robust dataset
+4. Compare AI vs Human pattern ratios for accuracy
+
+ADVANCED: Export Raw Data
+===========================
+All ${STATS.harvestedTexts.length} discovered texts available in browser console:
+> STATS.harvestedTexts
+> STATS.patternFrequency
+> STATS.sourceFrequency
+    `;
+    
+    return report;
+  };
+
+  /**
+   * Save analytics report to downloadable file every 20 reels (only if enabled)
    */
   const checkAndSaveAnalyticsReport = () => {
+    // Only track and auto-save if analytics is enabled
+    if (!SETTINGS.analyticsEnabled) return;
+    
     STATS.reelsSinceLastReport++;
     if (STATS.reelsSinceLastReport >= 20) {
       const report = generateAnalyticsReport();
@@ -638,7 +913,7 @@ Script Version: ✓ Working
     const genreBtnBase = SETTINGS.genreDenseMode 
       ? 'cursor:pointer; margin:0; padding:1px 4px; font-size:14px; border:2px solid; font-weight:bold;'
       : 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
-    const currentCreator = getCurrentCreatorFromDOM();
+    const currentCreator = STATS.isSkipping ? null : getCachedCreator();
 
     let ui = document.getElementById('fr-ncf-overlay');
 
@@ -673,14 +948,18 @@ Script Version: ✓ Working
         
         if (target.id === 'fr-btn-menu-toggle') {
           STATS.isOptionsOpen = !STATS.isOptionsOpen;
-          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingPrefixes = false; }
+          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingPrefixes = false; STATS.isConsoleOpen = false; }
           updateUI();
         } else if (target.id === 'fr-btn-manage-prefixes') {
           STATS.managingPrefixes = !STATS.managingPrefixes;
-          if (STATS.managingPrefixes) { STATS.managingGenre = null; STATS.isOptionsOpen = false; }
+          if (STATS.managingPrefixes) { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; }
           updateUI();
         } else if (target.id === 'fr-btn-minimize') {
           STATS.isMinimized = !STATS.isMinimized;
+          updateUI();
+        } else if (target.id === 'fr-btn-console') {
+          STATS.isConsoleOpen = !STATS.isConsoleOpen;
+          if (STATS.isConsoleOpen) { STATS.managingGenre = null; STATS.managingPrefixes = false; STATS.isOptionsOpen = false; }
           updateUI();
         } else if (target.id === 'fr-btn-block-user') {
           const currentCreator = getCurrentCreatorFromDOM();
@@ -820,6 +1099,7 @@ Script Version: ✓ Working
           menu.appendChild(createItem('Manage Creators', () => {
             STATS.managingGenre = gName;
             STATS.isOptionsOpen = false;
+            STATS.isConsoleOpen = false;
             updateUI();
           }));
 
@@ -889,7 +1169,9 @@ Script Version: ✓ Working
           const target = e.target.closest('button') || 
                          e.target.closest('#fr-set-hide-counts') ||
                          e.target.closest('#fr-set-hide-curr') ||
-                         e.target.closest('#fr-set-hide-last');
+                         e.target.closest('#fr-set-hide-last') ||
+                         e.target.closest('#fr-set-debug-mode') ||
+                         e.target.closest('#fr-set-analytics-enabled');
           if (!target) return;
 
           if (target.id === 'fr-manager-close') {
@@ -976,6 +1258,27 @@ Script Version: ✓ Working
             a.click();
             URL.revokeObjectURL(url);
             flashError('Analytics report downloaded!');
+          } else if (target.id === 'fr-btn-pattern-report') {
+            // NEW: Generate and download pattern discovery report (Phase 1)
+            const patternReport = generatePatternReport();
+            const blob = new Blob([patternReport], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = win.document.createElement('a');
+            a.href = url;
+            a.download = `fb_reels_patterns_${new Date().toISOString().split('T')[0]}_${Date.now()}.txt`;
+            a.click();
+            URL.revokeObjectURL(url);
+            flashError('Pattern report downloaded!');
+          } else if (target.id === 'fr-set-debug-mode') {
+            // NEW: Toggle debug mode for enhanced AI pattern discovery logging
+            SETTINGS.debugMode = !SETTINGS.debugMode;
+            saveSettings();
+            flashError(`Debug mode: ${SETTINGS.debugMode ? 'ON' : 'OFF'}`);
+          } else if (target.id === 'fr-set-analytics-enabled') {
+            // NEW: Toggle analytics auto-save (default off)
+            SETTINGS.analyticsEnabled = !SETTINGS.analyticsEnabled;
+            saveSettings();
+            flashError(`Analytics auto-save: ${SETTINGS.analyticsEnabled ? 'ON (every 20 reels)' : 'OFF'}`);
           }
           updateUI();
         };
@@ -1038,11 +1341,20 @@ Script Version: ✓ Working
             <input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
             <span>?hide last</span>
           </div>
+          <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-debug-mode">
+            <input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+            <span>🔍 Debug Mode</span>
+          </div>
+          <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-analytics-enabled">
+            <input type="checkbox" ${SETTINGS.analyticsEnabled ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+            <span>📊 Auto-Save Analytics</span>
+          </div>
           <div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;">
              <button id="fr-btn-new-genre" style="${btnStyle} width:100%;">+ New Genre</button>
              <button id="fr-btn-export" style="${btnStyle} width:100%;">Export JSON</button>
              <button id="fr-btn-import" style="${btnStyle} width:100%;">Import JSON</button>
-             <button id="fr-btn-analytics-report" style="${btnStyle} width:100%; background:#166; border-color:#46f;">📊 Analytics Report</button>
+             <button id="fr-btn-analytics-report" style="${btnStyle} width:100%; background:#166; border-color:#46f;">📊 Analytics</button>
+             <button id="fr-btn-pattern-report" style="${btnStyle} width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button>
           </div>
         `;
       }
@@ -1051,6 +1363,109 @@ Script Version: ✓ Working
       manager.scrollTop = savedScrollTop;
     } else if (manager) {
       manager.remove();
+    }
+
+    // Console HUD: Pattern Discovery & Debug Console (NEW - v0.4.2)
+    let consoleHud = document.getElementById('fr-console-hud');
+    if (STATS.isConsoleOpen) {
+      if (!consoleHud) {
+        consoleHud = document.createElement('div');
+        consoleHud.id = 'fr-console-hud';
+        Object.assign(consoleHud.style, {
+          opacity: '0.97',
+          position: 'fixed',
+          top: '3vh',
+          bottom: '3vh',
+          left: (mainRect.right + 20) + 'px',
+          width: '400px',
+          backgroundColor: 'rgba(10, 10, 10, 0.97)',
+          color: '#00ff41',
+          padding: '10px',
+          borderRadius: '6px',
+          fontSize: '10px',
+          zIndex: '2147483645',
+          fontFamily: 'monospace',
+          border: '1px solid #00ff41',
+          boxShadow: '0 0 20px rgba(0, 255, 65, 0.3)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          wordWrap: 'break-word',
+          whiteSpace: 'pre-wrap'
+        });
+        document.body.appendChild(consoleHud);
+
+        consoleHud.onclick = (e) => {
+          e.stopPropagation();
+          const target = e.target.closest('button');
+          if (target?.id === 'fr-console-close') {
+            STATS.isConsoleOpen = false;
+            updateUI();
+          } else if (target?.id === 'fr-console-clear') {
+            if (STATS.consoleMode === 'text') {
+              STATS.discoveredTextStream = [];
+            } else {
+              STATS.consoleLogs = [];
+            }
+            updateUI();
+          } else if (target?.id === 'fr-console-mode-toggle') {
+            STATS.consoleMode = STATS.consoleMode === 'logs' ? 'text' : 'logs';
+            updateUI();
+          }
+        };
+      }
+
+      consoleHud.style.left = (mainRect.right + 20) + 'px';
+
+      // Initialize structure if not present
+      if (!consoleHud.querySelector('#fr-console-scroll')) {
+        consoleHud.innerHTML = `
+          <div id="fr-console-header-ui" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:2px solid #00ff41; padding-bottom:4px;"></div>
+          <div id="fr-console-summary-ui"></div>
+          <div id="fr-console-scroll" style="font-size:9px; flex:1; overflow-y:auto; scroll-behavior:auto; border:1px solid #002200; background:rgba(0,5,0,0.5);"></div>
+        `;
+      }
+
+      const scrollArea = consoleHud.querySelector('#fr-console-scroll');
+      const wasPinned = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 50;
+
+      // Update Header
+      consoleHud.querySelector('#fr-console-header-ui').innerHTML = `
+        <strong style="color:#00ff41;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong>
+        <div>
+          <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : '#033'}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:8px;">${STATS.consoleMode === 'text' ? 'TEXT' : 'LOGS'}</button>
+          <button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:9px;">Clr</button>
+          <button id="fr-console-close" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">X</button>
+        </div>
+      `;
+
+      // Update Summary
+      consoleHud.querySelector('#fr-console-summary-ui').innerHTML = `
+        <div style="color:${wasPinned ? '#00ff41' : '#ff9800'}; margin-bottom:8px; padding:4px; background:#001a00; border-left:2px solid ${wasPinned ? '#00ff41' : '#ff9800'}; font-size:9px;">
+          ${wasPinned ? 'Real-time updates active.' : 'Viewing history - Scroll to bottom to resume.'}<br>
+          Stream: ${STATS.discoveredTextStream.length}/100 | Harvested: ${STATS.harvestedTexts.length}
+        </div>
+      `;
+
+      // Update Log Content only if at bottom (to prevent "dancing" while reading)
+      if (wasPinned) {
+        const contentDisplay = STATS.consoleMode === 'text' 
+          ? (STATS.discoveredTextStream.slice(-60).map(text => 
+              `<div style="margin:3px 0; padding:3px; background:#002200; border-left:2px solid #00cc00; padding-left:4px;">${text}</div>`
+            ).join('') || '<div style="color:#666; padding:10px;">Waiting for human descriptions...</div>')
+          : (STATS.consoleLogs.slice(-60).map(log => 
+              `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px;">${log}</div>`
+            ).join('') || '<div style="color:#666; padding:10px;">No debug logs yet...</div>');
+
+        // Only update DOM if the content has actually changed to minimize layout thrashing
+        if (scrollArea.getAttribute('data-last-mode') !== STATS.consoleMode || scrollArea.childElementCount !== (STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : STATS.consoleLogs.length)) {
+            scrollArea.innerHTML = contentDisplay;
+            scrollArea.scrollTop = scrollArea.scrollHeight;
+            scrollArea.setAttribute('data-last-mode', STATS.consoleMode);
+        }
+      }
+    } else if (consoleHud) {
+      consoleHud.remove();
     }
 
     // Dynamic HUD positioning and size based on minimization state
@@ -1093,7 +1508,7 @@ Script Version: ✓ Working
       return rect.top >= -100 && rect.top < (win.innerHeight / 2);
     });
     const activeReelForUI = activeVideoForUI?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
-    const foundAi = findReelAIContext(activeReelForUI);
+    const foundAi = STATS.isSkipping ? null : findReelAIContext(activeReelForUI);
     if (foundAi) STATS.lastAIContext = foundAi;
     
     const displayAi = STATS.lastAIContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
@@ -1143,6 +1558,7 @@ Script Version: ✓ Working
         <strong>${titleText}</strong>
         <div>
           <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Minimize">_</button>
+          <button id="fr-btn-console" style="background:none; border:none; color:${STATS.isConsoleOpen ? '#ffff00' : '#0f4'}; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Console">◆</button>
           <button id="fr-btn-menu-toggle" style="background:none; border:none; color:${STATS.isOptionsOpen ? '#ffff00' : '#0f4'}; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Options">☰</button>
         </div>
       </div>
@@ -1353,13 +1769,14 @@ Script Version: ✓ Working
    * Logic to check the current Reel and skip if necessary
    */
   const checkAndEnforceSkip = () => {
-    if (STATS.isSkipping) return;
-
     const main = document.querySelector('div[role="main"]');
     const video = main?.querySelector('video');
     
     // Use video src to detect when a new video has actually loaded
     if (video && video.src !== STATS.currentVideoSrc) {
+      STATS.isSkipping = false; // Reset skip state because content changed
+      cachedCreator = null; // Invalidate creator cache
+
       STATS.currentVideoSrc = video.src;
       STATS.skipAttemptCount = 0; // Reset attempts when content successfully changes
       STATS.authorRetryCount = 0; // Reset author search retries
@@ -1372,6 +1789,8 @@ Script Version: ✓ Working
       updateUI();
     }
 
+    if (STATS.isSkipping) return;
+
     // Find the active reel container again for localized keyword check
     const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video'))
     .find(v => {
@@ -1380,8 +1799,8 @@ Script Version: ✓ Working
     });
     
     const activeReel = activeVideo?.closest('div[role="main"] > div > div');
-
-    const currentCreator = getCurrentCreatorFromDOM();
+    const currentCreator = getCachedCreator();
+    
     if (win.location.href.includes('reel') && currentCreator) {
       const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
       const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
@@ -1477,6 +1896,7 @@ Script Version: ✓ Working
     const now = Date.now();
     // Only run heavy checks every 1 second
     if (now - lastCheckTime > 1000) {
+      hookConsole(); // Hook console if not already hooked
       hookFbt();
       lastCheckTime = now;
     }
