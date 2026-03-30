@@ -3,14 +3,18 @@
 ## Mission Statement
 This script is to help people fight against doomscrolling misinformation, distraction, inappropriate content or whatever variation is what the user deems helpful to take back their time. AI can help fight algorithms forced on users when leveraged to generate good software. Code is the architecture of our digital experience; let us build it with intentionality and respect for the human mind.
 
-## Current Feature Set (v0.3.7)
+## Current Feature Set (v0.3.12)
 
 ### Core Filtering Engine
 - **Dual-Channel Interception**: Intercepts both `fetch` and `XMLHttpRequest` (XHR) for total coverage of GraphQL traffic (v0.1.14).
 - **GraphQL Parsing**: Recursively scans JSON responses for Reel and Video nodes (`__typename: Reel`, `FBShortsReel`, etc.).
 - **Zero-Flicker Removal**: Nullifies matching content in the data stream before it reaches the React rendering engine.
 - **DOM Mutation Guard**: Added `MutationObserver` fallback to remove Reels that bypass network interception via local caching (v0.1.19).
-- **AI Context Detection**: Leverages computer-vision accessibility metadata (aria-labels and alt-text) to identify content. Enhanced in v0.3.7 with Shadow DOM traversal, Focused-Reel (z-index) detection and Attribute Mutation monitoring to defend against React "flicker".
+- **AI Context Detection**: Leverages computer-vision accessibility metadata (aria-labels and alt-text) to identify content. Refactored in v0.3.9 for high-speed targeted queries and localized prefix support.
+- **Internal Engine Hooking**: Intercepts `fbt._` (Facebook's translation engine) to catch AI strings during construction, bypassing DOM-stripping (v0.3.8).
+- **Deep GraphQL Inspection**: Scans for `accessibility_caption` and other hidden metadata fields in the network stream (v0.3.8).
+- **Manageable AI Prefixes**: Users can now add or remove trigger phrases (e.g., "May be", "Video of") used by the AI detection engine directly from the Options menu (v0.4.0).
+- **Dedicated Prefix HUD**: Moved AI Prefix management to a standalone sub-HUD with scroll-stability fixes (v0.3.12).
 
 ### Filter Logic
 - **Active Skipping (Brute Force)**: Uses programmatic interaction with the `next-card` GUI element, keyboard simulation, and container scrolling to force-skip blocked content (v0.1.14). This is a working and tested method for reliable bypass.
