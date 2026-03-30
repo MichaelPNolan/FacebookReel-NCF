@@ -4,7 +4,7 @@
 // @match       https://www.facebook.com/*
 // @version     0.4.0
 // @license     MIT
-// @author      Michael Nolan & Gemini Code Assist
+// @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
 // @run-at      document-start
 // @grant       GM_getValue
