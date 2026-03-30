@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.3.7
+// @version     0.3.12
 // @license     MIT
 // @author      Michael Nolan & Gemini Code Assist
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -64,6 +64,18 @@
   const saveSet = (key, set) => GM_setValue(key, [...set]);
   const saveObj = (key, obj) => GM_setValue(key, obj);
 
+  // Configuration for AI prefixes used by Facebook/Instagram accessibility
+  const AI_PREFIXES = loadSet('fr_ncf_ai_prefixes', ['May be', 'Image may contain', 'Video of', 'Reel showing', 'Image contains']);
+
+  /**
+   * Helper to check if a text contains ANY of our AI prefixes
+   */
+  const isAIGeneratedText = (text) => {
+    if (!text || typeof text !== 'string') return false;
+    const lower = text.toLowerCase();
+    return [...AI_PREFIXES].some(prefix => lower.includes(prefix.toLowerCase()));
+  };
+
   const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
   const BLOCKED_KEYWORDS = loadSet('fr_ncf_keywords', ['spam', 'advertisement', 'promoted']);
   const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
@@ -81,6 +93,7 @@
   const saveFilters = () => {
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
     saveSet('fr_ncf_keywords', BLOCKED_KEYWORDS);
+    saveSet('fr_ncf_ai_prefixes', AI_PREFIXES);
     saveObj('fr_ncf_genres', GENRE_DATA);
     console.log('[FR-NCF] Filters saved to script storage.');
   };
@@ -156,42 +169,26 @@
 
   /**
    * Scans for AI-generated alt text or accessibility descriptions.
-   * Useful for identifying content categories when captions are missing.
+   * Refactored for high-speed targeted queries and localized prefix support.
    */
   const findReelAIContext = (reelNode) => {
-    const searchShadow = (root) => {
-      if (!root) return null;
-      
-      // Check current root for the signature
-      const target = (root instanceof Element) ? root : null;
-      const label = target?.getAttribute('aria-label');
-      if (label && label.includes('May be')) return label;
-      const alt = target?.getAttribute('alt');
-      if (alt && alt.includes('May be')) return alt;
-
-      // Check immediate children
-      const aiTextNode = root.querySelector('[aria-label*="May be"], [alt*="May be"]');
-      if (aiTextNode) {
-        return aiTextNode.getAttribute('aria-label') || aiTextNode.getAttribute('alt');
-      }
-
-      // Recurse into nested shadow roots
-      const children = root.querySelectorAll('*');
-      for (const child of children) {
-        if (child.shadowRoot) {
-          const found = searchShadow(child.shadowRoot);
-          if (found) return found;
-        }
-      }
-      return null;
-    };
-
+ 
     const activeLayer = document.querySelector('div[role="main"] div[style*="z-index: 1"]');
     const roots = [reelNode, activeLayer].filter(Boolean);
 
     for (const root of roots) {
-      const result = searchShadow(root);
-      if (result) return result;
+      // Targeted search of tags likely to hold accessibility metadata
+      const targets = root.querySelectorAll('img, video, div[aria-label], span[aria-label]');
+      const searchPool = [root, ...Array.from(targets)];
+
+      for (const el of searchPool) {
+        if (!(el instanceof Element)) continue;
+        const label = el.getAttribute('aria-label');
+        if (isAIGeneratedText(label)) return label;
+        
+        const alt = el.getAttribute('alt');
+        if (isAIGeneratedText(alt)) return alt;
+      }
 
       // Check for aria-describedby links
       const video = root.querySelector('video[aria-describedby]');
@@ -202,6 +199,31 @@
       }
     }
     return null;
+  };
+
+  /**
+   * Intercepts Facebook's internal string formatting engine (fbt).
+   * This captures AI-generated descriptions before they hit the DOM.
+   */
+  const hookFbt = () => {
+    if (win.fbt && win.fbt._ && !win.fbt._isNCFHooked) {
+      const original = win.fbt._;
+      win.fbt._ = function(string, args, options) {
+        const result = original.apply(this, arguments);
+
+        if (typeof result === 'string' && isAIGeneratedText(result)) {
+          STATS.lastAIContext = result;
+          // Defensive skip check if metadata arrives after DOM but contains blockable content
+          const lower = result.toLowerCase();
+          if ([...BLOCKED_KEYWORDS].some(kw => lower.includes(kw.toLowerCase()))) {
+            checkAndEnforceSkip();
+          }
+        }
+        return result;
+      };
+      win.fbt._isNCFHooked = true;
+      console.log('[FR-NCF] Deep Hook: Internal string engine (fbt) intercepted.');
+    }
   };
 
   /**
@@ -330,7 +352,8 @@
     log: [], // Store recent block/skip events
     isOptionsOpen: false, // Toggle state for the options HUD
     isMinimized: false, // Toggle state for HUD minimization
-    managingGenre: null // Name of the genre currently being managed
+    managingGenre: null, // Name of the genre currently being managed
+    managingPrefixes: false // Toggle state for AI prefix manager
   };
 
   const addToLog = (name, reason) => {
@@ -445,7 +468,11 @@
         
         if (target.id === 'fr-btn-menu-toggle') {
           STATS.isOptionsOpen = !STATS.isOptionsOpen;
-          if (STATS.isOptionsOpen) STATS.managingGenre = null; // Close genre manager if opening options
+          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingPrefixes = false; }
+          updateUI();
+        } else if (target.id === 'fr-btn-manage-prefixes') {
+          STATS.managingPrefixes = !STATS.managingPrefixes;
+          if (STATS.managingPrefixes) { STATS.managingGenre = null; STATS.isOptionsOpen = false; }
           updateUI();
         } else if (target.id === 'fr-btn-minimize') {
           STATS.isMinimized = !STATS.isMinimized;
@@ -631,9 +658,9 @@
     // Calculate current main HUD bounds for secondary HUD placement
     const mainRect = ui.getBoundingClientRect();
 
-    // Secondary HUD: Genre Manager or Options
+    // Secondary HUD: Genre Manager, Prefix Manager, or Options
     let manager = document.getElementById('fr-secondary-hud');
-    if (STATS.managingGenre || STATS.isOptionsOpen) {
+    if (STATS.managingGenre || STATS.isOptionsOpen || STATS.managingPrefixes) {
       if (!manager) {
         manager = document.createElement('div');
         manager.id = 'fr-secondary-hud';
@@ -664,11 +691,21 @@
           if (!target) return;
 
           if (target.id === 'fr-manager-close') {
-            STATS.managingGenre = null; STATS.isOptionsOpen = false;
+            STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingPrefixes = false;
           } else if (target.classList.contains('fr-manager-remove')) {
             const nameToRemove = target.getAttribute('data-name');
             GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
             saveFilters();
+          } else if (target.classList.contains('fr-ai-prefix-remove')) {
+            const prefix = target.getAttribute('data-prefix');
+            AI_PREFIXES.delete(prefix);
+            saveFilters();
+          } else if (target.id === 'fr-btn-add-ai-prefix') {
+            const prefix = prompt('Add AI description prefix (e.g. "May be"):');
+            if (prefix) {
+              AI_PREFIXES.add(prefix);
+              saveFilters();
+            }
           } else if (target.id === 'fr-set-hide-counts') {
             SETTINGS.hideCounts = !SETTINGS.hideCounts;
             saveSettings();
@@ -694,6 +731,7 @@
             const config = {
               creators: [...BLOCKED_CREATORS],
               keywords: [...BLOCKED_KEYWORDS],
+              ai_prefixes: [...AI_PREFIXES],
               allowed: [...ALLOWED_CREATORS],
               genres: GENRE_DATA,
               version: GM_info.script.version
@@ -718,6 +756,7 @@
                   const data = JSON.parse(readerEvent.target.result);
                   if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
                   if (data.keywords) saveSet('fr_ncf_keywords', new Set(data.keywords));
+                  if (data.ai_prefixes) saveSet('fr_ncf_ai_prefixes', new Set(data.ai_prefixes));
                   if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
                   if (data.genres) saveObj('fr_ncf_genres', data.genres);
                   alert('Configuration imported successfully! Reloading...');
@@ -735,23 +774,44 @@
       }
 
       manager.style.left = (mainRect.right + 20) + 'px';
+      
+      // Fix for flashing/scrolling: Save scroll position before redraw
+      const savedScrollTop = manager.scrollTop;
 
       if (STATS.managingGenre) {
-      const creators = GENRE_DATA[STATS.managingGenre]?.creators || [];
-      let listHtml = creators.map(c => `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
-          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${c}</span>
-          <button class="fr-manager-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button>
-        </div>
-      `).join('');
+        const creators = GENRE_DATA[STATS.managingGenre]?.creators || [];
+        let listHtml = creators.map(c => `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
+            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${c}</span>
+            <button class="fr-manager-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button>
+          </div>
+        `).join('');
 
-      manager.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #2196F3; padding-bottom:4px;">
-          <strong style="color:#2196F3;">${STATS.managingGenre}</strong>
-          <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
-        </div>
-        ${listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>'}
-      `;
+        manager.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #2196F3; padding-bottom:4px;">
+            <strong style="color:#2196F3;">${STATS.managingGenre}</strong>
+            <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
+          </div>
+          ${listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>'}
+        `;
+      } else if (STATS.managingPrefixes) {
+        const aiListHtml = [...AI_PREFIXES].map(p => `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
+            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-size:9px; color:#fff;">${p}</span>
+            <button class="fr-ai-prefix-remove" data-prefix="${p}" style="${btnStyle} color:#ff4141; border-color:#411;">DEL</button>
+          </div>
+        `).join('');
+
+        manager.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #ffff00; padding-bottom:4px;">
+            <strong style="color:#ffff00;">AI PREFIXES</strong>
+            <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
+          </div>
+          <div style="max-height: 200px; overflow-y: auto; margin-bottom: 8px;">
+            ${aiListHtml || '<div style="color:gray; font-style:italic;">No prefixes defined</div>'}
+          </div>
+          <button id="fr-btn-add-ai-prefix" style="${btnStyle} width:100%;">+ Add New Prefix</button>
+        `;
       } else if (STATS.isOptionsOpen) {
         manager.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #ffff00; padding-bottom:4px;">
@@ -778,6 +838,9 @@
           </div>
         `;
       }
+      
+      // Restore scroll position after redraw
+      manager.scrollTop = savedScrollTop;
     } else if (manager) {
       manager.remove();
     }
@@ -888,6 +951,9 @@
       <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
       ${diagnosticLine}
       <button id="fr-btn-block-user" style="${btnStyle}">Block Current</button>
+      <div style="margin-top:4px;">
+        <button id="fr-btn-manage-prefixes" style="${miniBtnStyle} width:100%;">⚙️ Manage AI Prefixes</button>
+      </div>
       ${aiHtml}
       ${genreHtml}
       ${kwHtml}
@@ -932,7 +998,10 @@
         obj.owner?.display_name || obj.user?.name || obj.owner?.id || 
         obj.persona?.name || ''
       ).trim();
-      const description = (obj.exploration_description || obj.overlay_text || obj.message?.text || '').toLowerCase();
+      
+      // Capture enhanced metadata often present in GraphQL but hidden from DOM
+      const aiMeta = (obj.accessibility_caption || obj.exploration_description || obj.overlay_text || '').toLowerCase();
+      const description = ((obj.message?.text || '') + ' ' + aiMeta).toLowerCase();
       
       if (ALLOWED_CREATORS.has(creatorName)) return obj;
 
@@ -1183,6 +1252,7 @@
 
   // Periodic scan loop to catch late-loading metadata or UI updates
   setInterval(() => {
+    hookFbt();
     checkAndEnforceSkip();
     updateUI();
   }, 500);
