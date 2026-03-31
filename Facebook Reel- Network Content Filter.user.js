@@ -90,6 +90,7 @@
   let lastScrollTop = 0;
   let isScrollingUp = false;
   let scrollBackTimeout;
+  let viewingBlockedReelFromScrollBack = false; // CRITICAL: Prevent re-evaluation when user scrolls back to view blocked reel
   const SCROLL_BACK_THRESHOLD = 100; // pixels to consider as meaningful scroll-back
   
   /**
@@ -126,11 +127,14 @@
           isScrollingUp = false;
           scrollDirection = 'down';
           clearTimeout(scrollBackTimeout);
+          // Clear the scroll-back viewing flag when user scrolls down past the reel
+          viewingBlockedReelFromScrollBack = false;
         }
       }
       
-      // Only reset scrolling-up flag if scroll has truly stopped (no new data)
-      if (isScrollingUp && scrollDirection === 'up') {
+      // CRITICAL: Don't reset scroll-back state while user is still viewing a blocked reel
+      // Allow indefinite viewing of scroll-back blocked reels
+      if (isScrollingUp && scrollDirection === 'up' && !viewingBlockedReelFromScrollBack) {
         clearTimeout(scrollBackTimeout);
         scrollBackTimeout = setTimeout(() => {
           isScrollingUp = false;
@@ -844,9 +848,11 @@
           if (videoId && videoId !== currentActiveReelId) {
             currentActiveReelId = videoId;
             cachedCreator = null; // Invalidate creator cache
-            // CRITICAL: Don't evaluate skip gate when user is scrolling back up to view blocked content
+            // CRITICAL: Don't evaluate skip gate when:
+            // 1. User is scrolling back up (isScrollingUp = true)
+            // 2. User is actively viewing a blocked reel from scroll-back (viewingBlockedReelFromScrollBack = true)
             // This prevents re-triggering auto-scroll when user deliberately scrolls to review blocked reels
-            if (!isScrollingUp) {
+            if (!isScrollingUp && !viewingBlockedReelFromScrollBack) {
               evaluateSkipGate();
             } else {
               // Still show the blocked placeholder when scrolling back to a handled reel
@@ -856,6 +862,13 @@
               const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
               
               if (isBannedId || isBlockedDirectly || isInBlockedGenre) {
+                // CRITICAL: When scrolling back to view a blocked reel, set flag to prevent re-evaluation
+                if (isScrollingUp) {
+                  viewingBlockedReelFromScrollBack = true;
+                  // Keep isScrollingUp true until user scrolls away - important for UX
+                  clearTimeout(scrollBackTimeout);
+                  console.log('[FR-NCF] User is viewing blocked reel from scroll-back, maintaining scroll-back state');
+                }
                 const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : 'Genre');
                 const main = document.querySelector('div[role="main"]');
                 const activeVideo = main?.querySelector('video');
@@ -899,6 +912,7 @@
     STATS.isSkipping = true;
     cachedCreator = null;
     STATS.lastSkipTime = Date.now();
+    SESSION_HANDLED_IDS.add(currentActiveReelId); // Ensure current reel is marked as handled
 
     if (targetVideo) {
       targetVideo.pause();
@@ -916,10 +930,11 @@
 
     triggerNextReel(force);
     
-    // Set skip state to false after 1.5s to allow new reel to be evaluated
+    // Set skip state to false after 2s to allow new reel to be fully loaded and evaluated
+    // This longer delay prevents the next reel triggering another skip while still loading
     setTimeout(() => { 
       STATS.isSkipping = false; 
-    }, 1500);
+    }, 2000);
     
     // Force UI update after new reel has time to load (2s) to ensure genre colors reflect new creator
     // This ensures the genre display properly resets to show which genres the NEW creator belongs to
@@ -1326,31 +1341,38 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             } else {
               GENRE_DATA[gName].creators.push(currentCreator);
               if (GENRE_DATA[gName].blocked) {
-                // Visual feedback: Flash the button to confirm assignment
-                flashGenreButton(target);
+                // CRITICAL: Set lock IMMEDIATELY to prevent IntersectionObserver firing for next reel
+                // while flash is playing. This prevents double-skips.
+                STATS.isSkipping = true;
+                SESSION_HANDLED_IDS.add(currentActiveReelId);
                 
-                // Force override locks for manual action
-                STATS.isSkipping = false;
-                lastSkippedId = null;
-
                 if (currentActiveReelId) BANNED_VIDEO_IDS.add(currentActiveReelId);
-                
-                const activeVideo = Array.from(document.querySelectorAll('video')).find(v => {
-                  const rect = v.getBoundingClientRect();
-                  return rect.top >= -100 && rect.top < (win.innerHeight / 2);
-                });
                 
                 addToLog(currentCreator, 'Genre');
                 STATS.lastBlockedCreator = currentCreator;
                 
-                // Delay skip to show user the confirmation flash (1000ms for 2x flash cycles)
+                // Visual feedback: Flash the button 2x to confirm assignment
+                flashGenreButton(target);
+                
+                // Wait for flash to complete (1000ms) then add pause time (200ms) = 1200ms total
+                // The lock is already set, so no race conditions can occur
                 setTimeout(() => {
-                  skipToNextReel(activeVideo, true); // Force skip when genre is blocked
-                }, 1000);
+                  // Get fresh activeVideo reference at skip time (not stale from click time)
+                  const main = document.querySelector('div[role="main"]');
+                  const currentActiveVideo = main?.querySelector('video');
+                  
+                  if (currentActiveVideo) {
+                    skipToNextReel(currentActiveVideo, true); // Force skip when genre is blocked
+                  }
+                }, 1200);
               }
             }
             saveFilters();
-            updateUI();
+            // Don't update UI immediately if we're about to skip - let the skip complete first
+            // This prevents visual interruptions to the flash effect
+            if (!GENRE_DATA[gName]?.blocked) {
+              updateUI();
+            }
           } else if (!currentCreator) {
             flashError('No creator detected!');
           }
@@ -2122,6 +2144,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     if (STATS.isSkipping) return;
+
+    // CRITICAL: Prevent MutationObserver from forcing skips when user is scrolling back
+    // This stops the "fighting against user" behavior when they deliberately scroll up
+    if (isScrollingUp || viewingBlockedReelFromScrollBack) {
+      return;
+    }
 
     // Find the active reel container again for localized keyword check
     const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video'))
