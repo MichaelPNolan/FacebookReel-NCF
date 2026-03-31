@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.4.3
+// @version     0.4.5
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -64,16 +64,16 @@
   const saveSet = (key, set) => GM_setValue(key, [...set]);
   const saveObj = (key, obj) => GM_setValue(key, obj);
 
-  // Configuration for AI prefixes used by Facebook/Instagram accessibility
-  const AI_PREFIXES = loadSet('fr_ncf_ai_prefixes', ['May be', 'Image may contain', 'Video of', 'Reel showing', 'Image contains']);
+  // Configuration for Meta Text Tags (formerly AI Prefixes) used to identify specific patterns in metadata
+  const META_TEXT_TAGS = loadSet('fr_ncf_meta_tags', loadSet('fr_ncf_ai_prefixes', ['May be', 'Image may contain', 'Video of', 'Reel showing', 'Image contains']));
 
   /**
-   * Helper to check if a text contains ANY of our AI prefixes
+   * Helper to check if a text contains ANY of our Meta Text Tags.
    */
-  const isAIGeneratedText = (text) => {
+  const isMetaTagMatch = (text) => {
     if (!text || typeof text !== 'string') return false;
     const lower = text.toLowerCase();
-    return [...AI_PREFIXES].some(prefix => lower.includes(prefix.toLowerCase()));
+    return [...META_TEXT_TAGS].some(tag => lower.includes(tag.toLowerCase()));
   };
 
   const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
@@ -99,7 +99,7 @@
 
   const saveFilters = () => {
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
-    saveSet('fr_ncf_ai_prefixes', AI_PREFIXES);
+    saveSet('fr_ncf_meta_tags', META_TEXT_TAGS);
     saveObj('fr_ncf_genres', GENRE_DATA);
     console.log('[FR-NCF] Filters saved to script storage.');
   };
@@ -202,45 +202,55 @@
   };
 
   // --- Performance Optimization: AI Context Cache ---
-  let cachedAIContext = null;
-  let cachedAIContextId = null;
+  let cachedMetaContext = null;
+  let cachedMetaContextId = null;
 
   /**
    * Optimized content discovery - focuses on most likely locations first.
    * Removed expensive React fiber traversal.
-   * ENHANCED: Logs discovered text for AI pattern analysis
+   * ENHANCED: Logs discovered text for Meta pattern analysis
    */
-  const findReelAIContext = (reelNode) => {
+  const findReelMetaContext = (reelNode) => {
     if (!reelNode) return null;
     const nodeId = reelNode.id || reelNode.dataset.videoid || reelNode.getAttribute('data-video-id') || null;
     
     // Return cached result for same node
-    if (nodeId && nodeId === cachedAIContextId) {
-      return cachedAIContext;
+    if (nodeId && nodeId === cachedMetaContextId) {
+      return cachedMetaContext;
     }
 
-    let bestAIContext = null;
     const discoveredTexts = [];
     const seenTexts = new Set(); // Prevent duplicates
 
-    // Helper to add unique discovered text
-    const addDiscovery = (source, text, isAI) => {
-      if (!text || text.length < 3 || seenTexts.has(text)) return;
-      seenTexts.add(text);
-      discoveredTexts.push({ source, text, isAI });
-      if (isAI && (!bestAIContext || text.length > bestAIContext.length)) bestAIContext = text;
+    /**
+     * Helper to add unique discovered text. Returns true if the text is new and valid.
+     * Deduplicates nested tags by checking against seenTexts.
+     */
+    const addDiscovery = (source, text, isTagMatch) => {
+      if (!text || text.length < 3) return false;
+      const cleanedText = text.replace(/\s+/g, ' ').trim();
+      
+      // Deduplicate nested elements (e.g., div textContent vs span textContent)
+      if (seenTexts.has(cleanedText)) return false;
+
+      // Filter out pure UI chrome / control labels that waste space in the Meta display
+      if (cleanedText.match(/^(video|play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|like|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
+
+      seenTexts.add(cleanedText);
+      discoveredTexts.push({ source, text: cleanedText, isTagMatch });
+      return true;
     };
 
     // SOURCE 1: Video element attributes
     const video = reelNode.querySelector('video');
     if (video) {
       if (video.getAttribute('aria-label')) {
-        const isAI = isAIGeneratedText(video.getAttribute('aria-label'));
-        addDiscovery('video[aria-label]', video.getAttribute('aria-label'), isAI);
+        const isMatch = isMetaTagMatch(video.getAttribute('aria-label'));
+        addDiscovery('video[aria-label]', video.getAttribute('aria-label'), isMatch);
       }
       if (video.getAttribute('title')) {
-        const isAI = isAIGeneratedText(video.getAttribute('title'));
-        addDiscovery('video[title]', video.getAttribute('title'), isAI);
+        const isMatch = isMetaTagMatch(video.getAttribute('title'));
+        addDiscovery('video[title]', video.getAttribute('title'), isMatch);
       }
     }
 
@@ -252,8 +262,8 @@
         if (descElement) {
           const text = descElement.textContent?.trim();
           if (text && text.length > 3) {
-            const isAI = isAIGeneratedText(text);
-            addDiscovery('aria-describedby', text, isAI);
+            const isMatch = isMetaTagMatch(text);
+            addDiscovery('aria-describedby', text, isMatch);
           }
         }
       }
@@ -267,8 +277,8 @@
         if (labelElement) {
           const text = labelElement.textContent?.trim();
           if (text && text.length > 3) {
-            const isAI = isAIGeneratedText(text);
-            addDiscovery('aria-labelledby', text, isAI);
+            const isMatch = isMetaTagMatch(text);
+            addDiscovery('aria-labelledby', text, isMatch);
           }
         }
       }
@@ -280,9 +290,9 @@
       if (el === video) continue; // Already checked
       const label = el.getAttribute('aria-label')?.trim();
       if (label && label.length > 3) {
-        const isAI = isAIGeneratedText(label);
+        const isMatch = isMetaTagMatch(label);
         const elementTag = el.tagName.toLowerCase();
-        addDiscovery(`${elementTag}[aria-label]`, label, isAI);
+        addDiscovery(`${elementTag}[aria-label]`, label, isMatch);
       }
     }
 
@@ -291,8 +301,8 @@
     for (const el of sourceElements) {
       const text = (el.getAttribute('alt') || el.textContent)?.trim();
       if (text && text.length > 3) {
-        const isAI = isAIGeneratedText(text);
-        addDiscovery(`${el.tagName.toLowerCase()}[content]`, text, isAI);
+        const isMatch = isMetaTagMatch(text);
+        addDiscovery(`${el.tagName.toLowerCase()}[content]`, text, isMatch);
       }
     }
 
@@ -304,16 +314,16 @@
       const ariaLabel = img.getAttribute('aria-label')?.trim();
       
       if (alt && alt.length > 3) {
-        const isAI = isAIGeneratedText(alt);
-        addDiscovery('img[alt]', alt, isAI);
+        const isMatch = isMetaTagMatch(alt);
+        addDiscovery('img[alt]', alt, isMatch);
       }
       if (title && title.length > 3) {
-        const isAI = isAIGeneratedText(title);
-        addDiscovery('img[title]', title, isAI);
+        const isMatch = isMetaTagMatch(title);
+        addDiscovery('img[title]', title, isMatch);
       }
       if (ariaLabel && ariaLabel.length > 3) {
-        const isAI = isAIGeneratedText(ariaLabel);
-        addDiscovery('img[aria-label]', ariaLabel, isAI);
+        const isMatch = isMetaTagMatch(ariaLabel);
+        addDiscovery('img[aria-label]', ariaLabel, isMatch);
       }
     }
 
@@ -329,8 +339,8 @@
     for (const el of captionElements) {
       const text = el.textContent?.trim();
       if (text && text.length > 5 && !text.includes('Block') && !text.includes('Follow')) {
-        const isAI = isAIGeneratedText(text);
-        addDiscovery(`${el.tagName.toLowerCase()}[${el.className.substring(0, 15)}}]`, text, isAI);
+        const isMatch = isMetaTagMatch(text);
+        addDiscovery(`${el.tagName.toLowerCase()}[${el.className.substring(0, 15)}}]`, text, isMatch);
       }
     }
 
@@ -347,9 +357,9 @@
         el.getAttribute('data-label')
       )?.trim();
       if (text && text.length > 3) {
-        const isAI = isAIGeneratedText(text);
+        const isMatch = isMetaTagMatch(text);
         const attrName = Array.from(el.attributes).find(attr => attr.name.startsWith('data-'))?.name;
-        addDiscovery(`data[${attrName}]`, text, isAI);
+        addDiscovery(`data[${attrName}]`, text, isMatch);
       }
     }
 
@@ -359,8 +369,8 @@
       if (el === video) continue; // Already checked
       const title = el.getAttribute('title')?.trim();
       if (title && title.length > 3 && !title.includes('http') && !title.includes('timestamp')) {
-        const isAI = isAIGeneratedText(title);
-        addDiscovery(`${el.tagName.toLowerCase()}[title]`, title, isAI);
+        const isMatch = isMetaTagMatch(title);
+        addDiscovery(`${el.tagName.toLowerCase()}[title]`, title, isMatch);
       }
     }
 
@@ -371,12 +381,12 @@
       const value = el.value?.trim();
       
       if (placeholder && placeholder.length > 3) {
-        const isAI = isAIGeneratedText(placeholder);
-        addDiscovery('input[placeholder]', placeholder, isAI);
+        const isTagMatch = isMetaTagMatch(placeholder);
+        addDiscovery('input[placeholder]', placeholder, isTagMatch);
       }
       if (value && value.length > 3 && !value.includes('http')) {
-        const isAI = isAIGeneratedText(value);
-        addDiscovery(`${el.tagName.toLowerCase()}[value]`, value, isAI);
+        const isTagMatch = isMetaTagMatch(value);
+        addDiscovery(`${el.tagName.toLowerCase()}[value]`, value, isTagMatch);
       }
     }
 
@@ -386,8 +396,8 @@
       // Only grab if not just CSS classes or code
       const text = el.textContent?.trim();
       if (text && text.length > 10 && text.length < 500 && !text.includes('{') && !text.includes('<')) {
-        const isAI = isAIGeneratedText(text);
-        addDiscovery(`hidden_div[${el.className.substring(0, 10)}]`, text, isAI);
+        const isMatch = isMetaTagMatch(text);
+        addDiscovery(`hidden_div[${el.className.substring(0, 10)}]`, text, isMatch);
       }
     }
 
@@ -404,19 +414,32 @@
           if (text && text.length > 8 && text.length < 300) {
             // Filter out UI chrome
             if (text.match(/^(like|comment|share|report|save|more|follow|block|mute|help|send|view)/i)) continue;
-            
-            const isAI = isAIGeneratedText(text);
+            const isTagMatch = isMetaTagMatch(text);
             const sourceTag = `nearby_${el.tagName.toLowerCase()}`;
-            addDiscovery(sourceTag, text, isAI);
             
             // ALSO: Stream to live text view for real-time monitoring
-            // Focus on human content (descriptions) as requested by user
-            if (!isAI) {
-              const entry = `[${sourceTag}] • Human: ${text.substring(0, 150)}${text.length > 150 ? '...' : ''}`;
-              // Prevent exact duplicate entries from flooding the scroll view
-              if (!STATS.discoveredTextStream.includes(entry)) {
-                STATS.discoveredTextStream.push(entry);
-                if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
+            // Only proceed if this is new unique text for this reel to avoid nested tag duplicates
+            if (addDiscovery(sourceTag, text, isTagMatch)) {
+              // Hashtag detection for console view
+              const hashtags = text.match(/#\w+/g);
+              if (hashtags) {
+                hashtags.forEach(tag => {
+                  const hashEntry = `[${sourceTag}] • Hash: ${tag}`;
+                  if (!STATS.discoveredTextStream.includes(hashEntry)) {
+                    STATS.discoveredTextStream.push(hashEntry);
+                  }
+                });
+              }
+
+              // Stream human text (descriptions) if it's not a direct meta tag match
+              if (!isTagMatch) {
+                const textEntry = `[${sourceTag}] • Human: ${text.substring(0, 150)}${text.length > 150 ? '...' : ''}`;
+                if (!STATS.discoveredTextStream.includes(textEntry)) {
+                  STATS.discoveredTextStream.push(textEntry);
+                }
+              }
+              if (STATS.discoveredTextStream.length > 100) {
+                STATS.discoveredTextStream.shift();
               }
             }
           }
@@ -430,25 +453,33 @@
         // Track source frequency
         STATS.sourceFrequency[item.source] = (STATS.sourceFrequency[item.source] || 0) + 1;
         
-        // Extract patterns: first word, opening phrase (useful for AI prefix detection)
+        // Extract patterns: first word, opening phrase (useful for Meta Text Tag discovery)
         const words = item.text.split(' ').slice(0, 3).join(' ');
-        const key = item.isAI ? `[AI] ${words}` : `[HUMAN] ${words}`;
+        const key = item.isTagMatch ? `[TAG] ${words}` : `[HUMAN] ${words}`;
         STATS.patternFrequency[key] = (STATS.patternFrequency[key] || 0) + 1;
         
         // Store in harvested texts for export/analysis
-        STATS.harvestedTexts.unshift({ text: item.text, source: item.source, isAI: item.isAI, time: Date.now() });
+        STATS.harvestedTexts.unshift({ text: item.text, source: item.source, isTagMatch: item.isTagMatch, time: Date.now() });
         if (STATS.harvestedTexts.length > 200) STATS.harvestedTexts.pop();
       });
     }
 
-    // DEBUG: Log with debug mode for intensive analysis (or 5% sampling in normal mode)
+    // DEBUG: Log with debug mode for intensive metadata analysis
     if (SETTINGS.debugMode || (discoveredTexts.length > 0 && Math.random() < 0.05)) {
-      console.log('[FR-NCF] Pattern Discovery (12 sources - comprehensive):', discoveredTexts.length > 0 ? discoveredTexts : 'No text found');
+      console.log('[FR-NCF] Meta Discovery:', discoveredTexts);
     }
 
-    cachedAIContext = bestAIContext;
-    cachedAIContextId = nodeId;
-    return bestAIContext;
+    // Assemble the top 3 unique metadata points for the HUD display.
+    // We sort strictly by length descending to prioritize descriptive text over short junk/tags.
+    const metaSummary = discoveredTexts
+      .sort((a, b) => b.text.length - a.text.length)
+      .slice(0, 3)
+      .map(d => d.text)
+      .join('\n');
+
+    cachedMetaContext = metaSummary || null;
+    cachedMetaContextId = nodeId;
+    return cachedMetaContext;
   };
 
   /**
@@ -489,8 +520,8 @@
       win.fbt._ = function(string, args, options) {
         const result = original.apply(this, arguments);
 
-        if (typeof result === 'string' && isAIGeneratedText(result)) {
-          STATS.lastAIContext = result;
+        if (typeof result === 'string' && isMetaTagMatch(result)) {
+          STATS.lastMetaContext = result;
         }
         return result;
       };
@@ -566,6 +597,7 @@
             currentActiveReelId = videoId;
             cachedCreator = null; // Invalidate creator cache
             evaluateSkipGate();
+            debouncedUpdateUI();
           }
         }
       });
@@ -627,13 +659,13 @@
     authorRetryCount: 0, // Track retries for unidentified creators
     lastSkippedVideoSrc: '', // Prevent loop on same media element
     lastSkipTime: 0, // Track when we last attempted a skip
-    lastAIContext: null, // Tracks discovered AI text for the current reel
+    lastMetaContext: null, // Tracks discovered metadata summary
     currentVideoSrc: '', // Track unique video identity
     log: [], // Store recent block/skip events
     isOptionsOpen: false, // Toggle state for the options HUD
     isMinimized: false, // Toggle state for HUD minimization
     managingGenre: null, // Name of the genre currently being managed
-    managingPrefixes: false, // Toggle state for AI prefix manager
+    managingMetaTags: false, // Formerly managingPrefixes
     isConsoleOpen: false, // Toggle state for console HUD window (new v0.4.2)
     consoleLogs: [], // Store console logs for display (last 100)
     discoveredTextStream: [], // Live stream of discovered nearby/descriptive text (new v0.4.2)
@@ -650,7 +682,7 @@
     blockedList: [], // Detailed list of what was blocked: {creator, method, time}
     reelsSinceLastReport: 0, // Track for 20-reel report generation
     // Phase 1: Pattern Discovery (new in v0.4.2)
-    patternFrequency: {}, // Track text patterns: {"[AI] Pattern": count, "[HUMAN] Pattern": count}
+    patternFrequency: {}, // Track patterns: {"[TAG] Pattern": count, "[HUMAN] Pattern": count}
     sourceFrequency: {}, // Track which text sources yield content: {"source": count}
     harvestedTexts: [] // Store all discovered texts for analysis (last 200)
   };
@@ -775,23 +807,23 @@ Script Version: ✓ Working
       sourceList += `${count}x - ${source}\n`;
     });
 
-    const aiVsHumanStats = {
-      aiPatterns: sortedPatterns.filter(p => p[0].includes('[AI]')).length,
+    const tagVsHumanStats = {
+      tagPatterns: sortedPatterns.filter(p => p[0].includes('[TAG]')).length,
       humanPatterns: sortedPatterns.filter(p => p[0].includes('[HUMAN]')).length
     };
 
     const report = `
-=== FACEBOOK REEL FILTER - AI PATTERN DISCOVERY REPORT ===
+=== FACEBOOK REEL FILTER - META PATTERN DISCOVERY REPORT ===
 Generated: ${new Date().toLocaleString()}
-Phase: 1 - Text Harvest & Pattern Analysis
+Phase: 1 - Metadata Harvest & Pattern Analysis
 
 SUMMARY:
 ========
 Total Patterns Detected: ${Object.keys(STATS.patternFrequency).length}
 Total Text Sources Found: ${Object.keys(STATS.sourceFrequency).length}
 Total Texts Harvested: ${STATS.harvestedTexts.length}
-AI Patterns: ${aiVsHumanStats.aiPatterns}
-Human Patterns: ${aiVsHumanStats.humanPatterns}
+Meta Tag Patterns: ${tagVsHumanStats.tagPatterns}
+Human Patterns: ${tagVsHumanStats.humanPatterns}
 
 ${sourceList}
 
@@ -799,14 +831,14 @@ ${patternList}
 
 RECENT DISCOVERED TEXTS (Last 10):
 ==================================
-${STATS.harvestedTexts.slice(0, 10).map(t => `[${t.source}] ${t.isAI ? '✓ AI' : '• Human'}: ${t.text.substring(0, 80)}...`).join('\n')}
+${STATS.harvestedTexts.slice(0, 10).map(t => `[${t.source}] ${t.isTagMatch ? '✓ TagMatch' : '• Human'}: ${t.text.substring(0, 80)}...`).join('\n')}
 
 ACTION ITEMS:
 =============
-1. Review top patterns - which are real AI descriptions?
-2. Update AI_PREFIXES config with discovered patterns
+1. Review top [TAG] patterns - which represent meaningful content?
+2. Update Meta Text Tags config with discovered patterns
 3. Run on 100+ more reels for robust dataset
-4. Compare AI vs Human pattern ratios for accuracy
+4. Compare Tag vs Human pattern ratios for accuracy
 
 ADVANCED: Export Raw Data
 ===========================
@@ -948,18 +980,18 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         
         if (target.id === 'fr-btn-menu-toggle') {
           STATS.isOptionsOpen = !STATS.isOptionsOpen;
-          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingPrefixes = false; STATS.isConsoleOpen = false; }
+          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isConsoleOpen = false; }
           updateUI();
         } else if (target.id === 'fr-btn-manage-prefixes') {
-          STATS.managingPrefixes = !STATS.managingPrefixes;
-          if (STATS.managingPrefixes) { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; }
+          STATS.managingMetaTags = !STATS.managingMetaTags;
+          if (STATS.managingMetaTags) { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; }
           updateUI();
         } else if (target.id === 'fr-btn-minimize') {
           STATS.isMinimized = !STATS.isMinimized;
           updateUI();
         } else if (target.id === 'fr-btn-console') {
           STATS.isConsoleOpen = !STATS.isConsoleOpen;
-          if (STATS.isConsoleOpen) { STATS.managingGenre = null; STATS.managingPrefixes = false; STATS.isOptionsOpen = false; }
+          if (STATS.isConsoleOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isOptionsOpen = false; }
           updateUI();
         } else if (target.id === 'fr-btn-block-user') {
           const currentCreator = getCurrentCreatorFromDOM();
@@ -1141,7 +1173,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     // Secondary HUD: Genre Manager, Prefix Manager, or Options
     let manager = document.getElementById('fr-secondary-hud');
-    if (STATS.managingGenre || STATS.isOptionsOpen || STATS.managingPrefixes) {
+    if (STATS.managingGenre || STATS.isOptionsOpen || STATS.managingMetaTags) {
       if (!manager) {
         manager = document.createElement('div');
         manager.id = 'fr-secondary-hud';
@@ -1175,7 +1207,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           if (!target) return;
 
           if (target.id === 'fr-manager-close') {
-            STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingPrefixes = false;
+            STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingMetaTags = false;
             updateUI();
           } else if (target.classList.contains('fr-manager-remove')) {
             const nameToRemove = target.getAttribute('data-name');
@@ -1183,14 +1215,14 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             cachedCreator = null;
             saveFilters();
             updateUI();
-          } else if (target.classList.contains('fr-ai-prefix-remove')) {
-            const prefix = target.getAttribute('data-prefix');
-            AI_PREFIXES.delete(prefix);
+          } else if (target.classList.contains('fr-meta-tag-remove')) {
+            const tag = target.getAttribute('data-tag');
+            META_TEXT_TAGS.delete(tag);
             saveFilters();
-          } else if (target.id === 'fr-btn-add-ai-prefix') {
-            const prefix = prompt('Add AI description prefix (e.g. "May be"):');
-            if (prefix) {
-              AI_PREFIXES.add(prefix);
+          } else if (target.id === 'fr-btn-add-meta-tag') {
+            const tag = prompt('Add Meta Text Tag (e.g. "May be"):');
+            if (tag) {
+              META_TEXT_TAGS.add(tag);
               saveFilters();
             }
           } else if (target.id === 'fr-set-hide-counts') {
@@ -1211,7 +1243,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           } else if (target.id === 'fr-btn-export') {
             const config = {
               creators: [...BLOCKED_CREATORS],
-              ai_prefixes: [...AI_PREFIXES],
+              meta_tags: [...META_TEXT_TAGS],
               allowed: [...ALLOWED_CREATORS],
               genres: GENRE_DATA,
               version: GM_info.script.version
@@ -1235,7 +1267,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                 try {
                   const data = JSON.parse(readerEvent.target.result);
                   if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
-                  if (data.ai_prefixes) saveSet('fr_ncf_ai_prefixes', new Set(data.ai_prefixes));
+                  if (data.meta_tags || data.ai_prefixes) saveSet('fr_ncf_meta_tags', new Set(data.meta_tags || data.ai_prefixes));
                   if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
                   if (data.genres) saveObj('fr_ncf_genres', data.genres);
                   alert('Configuration imported successfully! Reloading...');
@@ -1305,23 +1337,23 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           </div>
           ${listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>'}
         `;
-      } else if (STATS.managingPrefixes) {
-        const aiListHtml = [...AI_PREFIXES].map(p => `
+      } else if (STATS.managingMetaTags) {
+        const metaTagsHtml = [...META_TEXT_TAGS].map(t => `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
-            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-size:9px; color:#fff;">${p}</span>
-            <button class="fr-ai-prefix-remove" data-prefix="${p}" style="${btnStyle} color:#ff4141; border-color:#411;">DEL</button>
+            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-size:9px; color:#fff;">${t}</span>
+            <button class="fr-meta-tag-remove" data-tag="${t}" style="${btnStyle} color:#ff4141; border-color:#411;">DEL</button>
           </div>
         `).join('');
 
         manager.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #ffff00; padding-bottom:4px;">
-            <strong style="color:#ffff00;">AI PREFIXES</strong>
+            <strong style="color:#ffff00;">META TEXT TAGS</strong>
             <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
           </div>
           <div style="max-height: 200px; overflow-y: auto; margin-bottom: 8px;">
-            ${aiListHtml || '<div style="color:gray; font-style:italic;">No prefixes defined</div>'}
+            ${metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>'}
           </div>
-          <button id="fr-btn-add-ai-prefix" style="${btnStyle} width:100%;">+ Add New Prefix</button>
+          <button id="fr-btn-add-meta-tag" style="${btnStyle} width:100%;">+ Add Meta Tag</button>
         `;
       } else if (STATS.isOptionsOpen) {
         manager.innerHTML = `
@@ -1477,7 +1509,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     });
 
     const titleText = `R.Filter ${GM_info.script.version} ✔️`;
-    
+
     // Dynamic Search status for UI
     const searchingHtml = STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>';
     const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>`;
@@ -1508,15 +1540,22 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       return rect.top >= -100 && rect.top < (win.innerHeight / 2);
     });
     const activeReelForUI = activeVideoForUI?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
-    const foundAi = STATS.isSkipping ? null : findReelAIContext(activeReelForUI);
-    if (foundAi) STATS.lastAIContext = foundAi;
+    const foundMeta = STATS.isSkipping ? null : findReelMetaContext(activeReelForUI);
+    if (foundMeta) STATS.lastMetaContext = foundMeta;
     
-    const displayAi = STATS.lastAIContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
-    const aiHtml = `<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; color:#fff; font-size:9px; font-style:italic; line-height:1.1;">AI Context: ${displayAi}</div>`;
-
     const sortLabels = ['OFF', 'A-Z', 'Z-A'];
     const miniBtnStyle = 'background:#111; color:#0f4; border:1px solid #444; cursor:pointer; padding:0 4px; font-size:10px; line-height:1.2; height:18px;';
     
+    const displayMeta = STATS.lastMetaContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
+    const metaHtml = `
+      <div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; display:flex; align-items:center; gap:8px;">
+        <strong style="font-size:13px; color:#fff; flex-shrink:0;">Meta:</strong>
+        <button id="fr-btn-manage-prefixes" style="${miniBtnStyle}">Meta Text tags</button>
+      </div>
+      <div style="color:#fff; font-size:9px; font-style:italic; line-height:1.2; white-space:pre-wrap; max-width:min(25vw, 350px); overflow-wrap:break-word; margin-top:2px;">
+        ${displayMeta}
+      </div>
+    `;
     let genreHtml = `<div style="margin-top:2px; display:flex; align-items:center; gap:6px;">
       <strong style="font-size:13px;">GENRES:</strong>
       <button id="fr-btn-genre-sort" title="Toggle Sort" style="${miniBtnStyle}">${sortLabels[SETTINGS.genreSortMode || 0]}</button>
@@ -1567,10 +1606,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
       ${diagnosticLine}
       <button id="fr-btn-block-user" style="${btnStyle}">Block Current</button>
-      <div style="margin-top:4px;">
-        <button id="fr-btn-manage-prefixes" style="${miniBtnStyle} width:100%;">⚙️ Manage AI Prefixes</button>
-      </div>
-      ${aiHtml}
+      ${metaHtml}
       ${genreHtml}
       ${logHtml}
     `;
@@ -1780,13 +1816,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       STATS.currentVideoSrc = video.src;
       STATS.skipAttemptCount = 0; // Reset attempts when content successfully changes
       STATS.authorRetryCount = 0; // Reset author search retries
-      STATS.lastAIContext = null; // Clear context for new reel
+      STATS.lastMetaContext = null; // Clear context for new reel
       if (!SETTINGS.hideCounts) {
         STATS.total++;
         saveStats();
       }
       checkAndSaveAnalyticsReport(); // Check if we should generate report (every 20 reels)
       updateUI();
+
+      // Redraw Bug Fix: Force follow-up scans to catch React's delayed DOM updates for creator info
+      setTimeout(() => { cachedCreator = null; updateUI(); }, 300);
+      setTimeout(() => { cachedCreator = null; updateUI(); }, 800);
     }
 
     if (STATS.isSkipping) return;
@@ -1898,6 +1938,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (now - lastCheckTime > 1000) {
       hookConsole(); // Hook console if not already hooked
       hookFbt();
+      checkAndEnforceSkip(); // Safety heartbeat to ensure UI/Logic isn't stale
+      debouncedUpdateUI();
       lastCheckTime = now;
     }
     requestAnimationFrame(performCheck);
