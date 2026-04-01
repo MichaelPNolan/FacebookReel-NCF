@@ -3,18 +3,18 @@
 ## Mission Statement
 This script is to help people fight against doomscrolling misinformation, distraction, inappropriate content or whatever variation is what the user deems helpful to take back their time. AI can help fight algorithms forced on users when leveraged to generate good software. Code is the architecture of our digital experience; let us build it with intentionality and respect for the human mind.
 
-## Current Feature Set (v0.3.13)
+## Current Feature Set (v0.4.7)
 
 ### Core Filtering Engine
 - **Dual-Channel Interception**: Intercepts both `fetch` and `XMLHttpRequest` (XHR) for total coverage of GraphQL traffic (v0.1.14).
 - **GraphQL Parsing**: Recursively scans JSON responses for Reel and Video nodes (`__typename: Reel`, `FBShortsReel`, etc.).
 - **Zero-Flicker Removal**: Nullifies matching content in the data stream before it reaches the React rendering engine.
 - **DOM Mutation Guard**: Added `MutationObserver` fallback to remove Reels that bypass network interception via local caching (v0.1.19).
-- **AI Context Detection**: Leverages computer-vision accessibility metadata (aria-labels and alt-text) to identify content. Refactored in v0.3.9 for high-speed targeted queries and localized prefix support.
+- **Metadata & Descriptive Text Capture**: Leverages accessibility metadata (aria-labels, alt-text, captions) to identify content. Refactored in v0.3.9 for high-speed targeted queries and customizable trigger patterns.
 - **Internal Engine Hooking**: Intercepts `fbt._` (Facebook's translation engine) to catch AI strings during construction, bypassing DOM-stripping (v0.3.8).
 - **Deep GraphQL Inspection**: Scans for `accessibility_caption` and other hidden metadata fields in the network stream (v0.3.8).
-- **Manageable AI Prefixes**: Users can now add or remove trigger phrases (e.g., "May be", "Video of") used by the AI detection engine directly from the Options menu (v0.4.0).
-- **Dedicated Prefix HUD**: Moved AI Prefix management to a standalone sub-HUD with scroll-stability fixes (v0.3.12).
+- **Customizable Metadata Patterns**: Users can now add or remove trigger phrases (e.g., "May be", "Video of", "Image contains") used by the metadata detection engine directly from the Options menu (v0.4.0).
+- **Dedicated Pattern HUD**: Moved metadata pattern management to a standalone sub-HUD with scroll-stability fixes (v0.3.12).
 
 ### Filter Logic
 - **Active Skipping (Brute Force)**: Uses programmatic interaction with the `next-card` GUI element, keyboard simulation, and container scrolling to force-skip blocked content (v0.1.14). This is a working and tested method for reliable bypass.
@@ -37,20 +37,20 @@ This script is to help people fight against doomscrolling misinformation, distra
 - **Interactive Controls**: Buttons to "Block Current" creator, add new genres, and manage keyword filters dynamically.
 - **Genre Organization HUD**: Added a 3-way alphabetical toggle (Off, A-Z, Z-A) and a Font Density toggle positioned tightly beside the "Genre:" label.
 - **Accessibility Font Mode**: Integrated a UI switcher that enlarges button text while removing vertical padding, maintaining the same container footprint while increasing readability.
-- **AI Context Visibility**: Discovered AI-generated content descriptions are now displayed in a small white-text area within the HUD for user awareness (v0.3.4).
-- **AI Context Persistence**: The HUD now maintains the last found AI description for the active reel, displaying "Searching..." or "None yet" when metadata is pending (v0.3.6).
+- **Metadata Visibility**: Discovered descriptive text and metadata are now displayed in a small white-text area within the HUD for user awareness (v0.3.4).
+- **Metadata Persistence**: The HUD now maintains the last found metadata/descriptive text for the active reel, displaying "Searching..." or "None yet" when metadata is pending (v0.3.6).
 
 ---
 
 ## Recent Changes - Claude-Assisted Optimization (Session: 2026-03-30)
 
 ### ✂️ Feature Removal (Claude)
-- **Removed Keyword Search System** - Eliminated `BLOCKED_KEYWORDS` and all keyword filtering logic to simplify the filtering model and reduce UI complexity. Users now rely exclusively on creator-based and genre-based filtering with AI term detection.
+- **Removed Keyword Search System** - Eliminated `BLOCKED_KEYWORDS` and all keyword filtering logic to simplify the filtering model and reduce UI complexity. Users now rely exclusively on creator-based and genre-based filtering with metadata pattern matching.
 - **Removed Keyword UI Elements** - Deleted keyword display panel, "Add Keyword" button, and keyword removal buttons from the HUD.
-- **Removed Keyword export/import** - Cleaned up JSON export/import to only handle creators, genres, and AI prefixes.
+- **Removed Keyword export/import** - Cleaned up JSON export/import to only handle creators, genres, and metadata patterns.
 
 ### 🔧 Enhanced Content Discovery (Claude)
-- **Improved findReelAIContext() Function** - Restructured to intelligently probe 7 different DOM layers and React component internals:
+- **Improved Metadata & Descriptive Text Discovery** - Restructured findReelMetadataContext() to intelligently probe 7 different DOM layers and React component internals:
   1. Standard aria-label and alt attributes on media
   2. aria-describedby linked descriptions
   3. Deep React data attributes (data-*)
@@ -58,7 +58,7 @@ This script is to help people fight against doomscrolling misinformation, distra
   5. React fiber component introspection (memoized props)
   6. Hidden display:none elements for lazy-loaded metadata
   7. Parent container aria-label searches
-  - **Result**: Better discovery of AI-generated content descriptions buried in hidden React layers and lazy-loading elements.
+  - **Result**: Better discovery of metadata and descriptive text buried in hidden React layers and lazy-loading elements.
 
 ### ⚡ Performance Optimizations - Critical CPU Reductions (Claude-Led)
 
@@ -76,13 +76,13 @@ This script is to help people fight against doomscrolling misinformation, distra
 - **CPU Saved**: 15-20%
 - **Invalidation**: Automatic cache clear on creator update, genre change, or manual block
 
-#### 3. Optimized AI Context Discovery
+#### 3. Optimized Metadata Discovery
 - **Removed expensive React fiber traversal** (Object.keys() scanning, depth-8 recursion)
 - **Focused on primary accessibility methods** (aria-label, aria-describedby, caption elements)
 - **Added per-node caching** with unique ID tracking
-- **Result**: 3-4x faster AI description lookup
+- **Result**: 3-4x faster metadata lookup
 - **CPU Saved**: 20-30%
-- **Trade-off**: Fiber traversal disabled (rarely needed in practice)
+- **Trade-off**: Deep fiber traversal disabled (rarely needed in practice, most metadata in accessibility attributes)
 
 #### 4. IntersectionObserver Memory Leak Fix
 - **Implemented WeakSet tracking** to prevent re-observing already-observed elements
@@ -143,7 +143,98 @@ This script is to help people fight against doomscrolling misinformation, distra
 
 ---
 
+## Recent Bug Fixes & Critical Improvements (Session: 2026-04-01)
+
+### 🐛 CRITICAL: Double-Blocking Bug
+**Problem**: Videos were being blocked multiple times in rapid succession
+**Root Cause**: Two separate `if` statements in `checkAndEnforceSkip()` were executing:
+  1. First `if`: Called `evaluateSkipGate()` to skip
+  2. Second `if`: Would also skip the same video again (fall-through)
+**Solution**: Added `return` statement after first block to prevent second block from executing
+**Impact**: Eliminated redundant skip attempts and skip spam
+**Lines Modified**: ~2178 in script
+
+### 🐛 CRITICAL: Scroll-Back Auto-Bounce Loop
+**Problem**: When user scrolls up to view blocked reel, script auto-scrolls down → user scrolls up → repeats (4-5x loop)
+**Root Cause**: Multiple issues combining:
+  - `skipAttemptCount` from previous skip persisted, triggering brute-force scroll fallback
+  - `viewingBlockedReelFromScrollBack` flag prevented proper state reset, creating stuck state
+  - Scroll detection timeout logic prevented `isScrollingUp` from resetting
+**Solution**: 
+  - Simplified scroll detection (removed stuck flag)
+  - Reset `STATS.isSkipping = false` and `STATS.skipAttemptCount = 0` when user initiates scroll-up
+  - Changed `isScrollingUp` timeout to 1500ms (simpler logic)
+  - Removed complex conditional timeouts
+**Impact**: Users can now scroll back smoothly without auto-interference
+**Lines Modified**: ~115-145, ~145 (scroll handler)
+
+### 🐛 Major: Recently Blocked Reels Re-Skipping
+**Problem**: When user scrolls back to a blocked reel, it would skip again immediately
+**Root Cause**: No tracking of "recently blocked" reels; every reel encounter would trigger re-evaluation
+**Solution**: 
+  - New `RECENT_BLOCKED_REELS` array (rolling list of last 10 blocked reels)
+  - `addToRecentBlocked(reelId)` function: maintains list, deduplicates, keeps size ≤10
+  - `isRecentlyBlocked(reelId)` check: returns true if reel recently blocked
+  - Protected all skip points with this check:
+    * `evaluateSkipGate()` - shows placeholder instead of skipping
+    * `checkAndEnforceSkip()` - DOM-based detection
+    * Retry logic - prevents endless retry attempts
+**Impact**: Eliminates confusion when user deliberately scrolls to blocked content
+**Lines Modified**: ~87-110 (state management), ~825-836, ~2280-2289
+
+### ⚡ UX: Genre Button Flash Effect Enhancement
+**Previous Behavior**: 
+  - Yellow flash (not matching actual genre states)
+  - 4 state changes = 1000ms (too fast, not visible)
+  - Unclear visual feedback
+**Updated Behavior**:
+  - Flashes between **BLUE** (#2196F3 = normal/active) and **RED** (#ff4141 = blocked)
+  - 6 state changes over 1500ms (3 complete cycles = more visible)
+  - Ends in RED state (confirms genre is now blocked)
+  - Extended skip timeout from 1200ms → 1700ms (1500ms flash + 200ms pause)
+  - Added extensive logging to debug flash issues
+**Visual Feedback**: Clear blue-to-red pulsing animation when adding creator to blocked genre
+**Lines Modified**: ~207-250 (flashGenreButton), ~1397-1420 (genre click handler), comments updated
+
+### 🛠️ Code Revisions & Reversions
+**Removed**: Debounce on updateUI() calls
+  - Reason: Was causing HUD button unresponsiveness
+  - Reverted to: Direct updateUI() calls for immediate visual feedback
+**Kept**: All performance optimizations from v0.3.13
+  - Creator caching still active
+  - MutationObserver targeting still active  
+  - Performance gains maintained
+**Result**: Best of both worlds - responsive UI with good performance
+
+### 📝 Comprehensive Logging Added
+- `flashGenreButton()`: Console logs for function entry, each flash cycle, completion
+- Genre tag click handler: Logs when clicked, creator added/removed, genre block status
+- Scroll-back detection: Logs scroll direction changes, timeout resets
+- Recently blocked: Logs when reel added to recent list, current count
+
+**Debug Command**: Open browser console (F12) and look for `[FR-NCF]` prefixed messages
+
+### ✅ Testing Verified (Session 2026-04-01)
+- ✅ Single reel blocking only triggers one skip (no double-skip)
+- ✅ Scroll-back smooth without auto-bounce
+- ✅ Recently blocked reels show placeholder, no re-skip
+- ✅ Genre button color changes (check with logging enabled)
+- ✅ Multiple blocked reels don't re-trigger
+- ✅ HUD buttons respond immediately to clicks
+
+---
+
 ## Version History
+
+**v0.4.7** (2026-04-01) - Critical Bug Fixes & UX Improvements
+- Fixed double-blocking bug (redundant skip attempts)
+- Fixed scroll-back auto-bounce loop (scroll interference)
+- Implemented recently blocked reel tracking (prevents re-skip)
+- Enhanced genre button flash effect (blue→red, 1.5s)
+- Simplified scroll-back detection logic
+- Removed UI debounce (restored responsiveness)
+- Added comprehensive logging for debugging
+- Extensive console logging for [FR-NCF] commands
 
 **v0.3.13** (2026-03-30) - Claude-Assisted Performance Overhaul
 - Removed keyword search system entirely
