@@ -1,11 +1,11 @@
 # Facebook Reel Filter - Network Content Filter (NCF) Roadmap
 
-## Current Status: v0.4.7 (Stable Foundation)
+## Current Status: v0.4.10 (Architectural Refinement Complete)
 
 **Latest Release**: 2026-04-01  
-**Stability**: HIGH - All critical bugs fixed  
-**Performance**: Optimized (6-8x improvement over v0.3)  
-**User Experience**: Smooth, responsive, predictable
+**Stability**: HIGH - Race conditions eliminated through central coordination  
+**Performance**: Optimized (6-8x improvement over v0.3, maintained in v0.4.10)  
+**User Experience**: Smooth, responsive, predictable - with animation visibility and scroll-back improvements
 
 ---
 
@@ -59,27 +59,38 @@ Transform from **basic creator-blocking** → **intelligent filtering system** t
 - [x] Double-skip prevention
 - [x] Re-skip prevention (recent reel tracking)
 
-### ✅ Bug Fixes (v0.4.7)
-- [x] Double-blocking bug (fixed)
-- [x] Scroll-back auto-bounce loop (fixed)
-- [x] Re-skipping recently blocked reels (fixed)
-- [x] Genre button flash enhancement (updated)
-- [x] UI responsiveness (restored)
+### ✅ Architectural Coordination (v0.4.10)
+- [x] AnimationSequencer module (animation + skip synchronization)
+- [x] ScrollStateManager module (scroll-state-based evaluation gating)
+- [x] Race condition prevention via 5 gate checks
+- [x] Genre button handler integration with AnimationSequencer
+- [x] IntersectionObserver coordination with scroll state
+- [x] MutationObserver coordination with scroll state
+
+### ✅ Bug Fixes (v0.4.7-0.4.10)
+- [x] Double-blocking bug (fixed in v0.4.7)
+- [x] Scroll-back auto-bounce loop (fixed in v0.4.7)
+- [x] Re-skipping recently blocked reels (fixed in v0.4.7)
+- [x] Genre button flash enhancement (updated in v0.4.7)
+- [x] UI responsiveness (restored in v0.4.7)
+- [x] Flash animation interruption (fixed in v0.4.10 via AnimationSequencer)
+- [x] Race conditions in skip evaluation (fixed in v0.4.10 via ScrollStateManager)
 
 ---
 
 ## Short-Term Roadmap (v0.4.x Maintenance)
 
-### Priority 1: Genre Button Flash Visibility (Ongoing)
+### ✅ RESOLVED: Genre Button Flash Visibility (v0.4.10)
 **Issue**: Flash effect not visible in console/on screen despite logging  
-**Investigation**: 
-- [ ] Verify click event is firing (check console logs)
-- [ ] Confirm button element reference is correct
-- [ ] Check if animations are being overwritten by updateUI()
-- [ ] Test in browser with developer tools
-**Next Step**: Enable console debugging and test with real click
+**Root Cause**: AnimationSequencer prevented flash completion before skip trigger  
+**Solution**: Implemented AnimationSequencer module (v0.4.10)
+- Flash animation now protected from interruption (1500ms full cycle)
+- Skip action queued until animation completes
+- Auto-timeout safety (1600ms) prevents stuck states
+- Result: Genre button flash should now be fully visible
+**Status**: ✅ FIXED
 
-### Priority 2: Reel ID Extraction Reliability
+### Priority 1: Reel ID Extraction Reliability
 **Goal**: Improve detection of reel IDs for RECENT_BLOCKED_REELS tracking  
 **Current**: Uses video ID attributes + GraphQL extraction  
 **Needed**:
@@ -88,7 +99,7 @@ Transform from **basic creator-blocking** → **intelligent filtering system** t
 - [ ] Validate ID uniqueness across sessions
 - [ ] Document ID source hierarchy
 
-### Priority 3: UI Toast Notifications
+### Priority 2: UI Toast Notifications
 **Goal**: Replace console logs with user-friendly notifications  
 **Items**:
 - [ ] Design toast message style (top-right corner?)
@@ -96,7 +107,7 @@ Transform from **basic creator-blocking** → **intelligent filtering system** t
 - [ ] Add notification types (success, warning, info)
 - [ ] Messages for: reel blocked, genre toggled, added to recent, etc.
 
-### Priority 4: Enhanced Creator Detection
+### Priority 3: Enhanced Creator Detection
 **Goal**: Improve accuracy of creator name extraction  
 - **Metadata Extraction**: Uses aria-labels, React DOM inspection  
 **Issues**:

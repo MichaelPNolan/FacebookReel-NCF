@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.4.8
+// @version     0.4.10
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -146,6 +146,7 @@
         if (scrollDelta < 0) {
           // Scrolling up (negative delta) - user is manually going back
           isScrollingUp = true;
+          ScrollStateManager.setState(1); // SCROLLING_UP state
           clearTimeout(scrollBackTimeout);
           // CRITICAL: Reset skip state when user initiates scroll-back
           // This prevents brute-force auto-scroll fallback from triggering
@@ -156,6 +157,7 @@
           // Scrolling down (positive delta) - normal feed navigation
           // Reset scroll-back state when user scrolls down
           isScrollingUp = false;
+          ScrollStateManager.setState(2); // SCROLLING_DOWN state
           clearTimeout(scrollBackTimeout);
           console.log('[FR-NCF] Scroll-back cleared: User scrolled down');
         }
@@ -321,6 +323,117 @@
       flashCount++;
     }, 250);
   };
+
+  // --- AnimationSequencer Module ---
+  // Prevents animation interruption by queuing skip actions until animations complete
+  const AnimationSequencer = (() => {
+    let animationInProgress = false;
+    let queuedSkipAction = null;
+    let animationTimeout = null;
+    
+    return {
+      /**
+       * Queues a skip action to occur after animation completes.
+       * Returns a promise that resolves when the action has been executed.
+       */
+      async queueSkipAction(action) {
+        queuedSkipAction = action;
+        
+        if (animationInProgress) {
+          console.log('[FR-NCF] AnimationSequencer: Skip action queued (animation in progress)');
+          return new Promise(resolve => {
+            const checkInterval = setInterval(() => {
+              if (!animationInProgress) {
+                clearInterval(checkInterval);
+                if (queuedSkipAction) {
+                  queuedSkipAction();
+                  queuedSkipAction = null;
+                }
+                resolve();
+              }
+            }, 50);
+          });
+        } else {
+          console.log('[FR-NCF] AnimationSequencer: Executing skip action immediately');
+          action();
+          return Promise.resolve();
+        }
+      },
+      
+      /**
+       * Marks animation as complete, allowing queued actions to proceed.
+       */
+      animationComplete() {
+        animationInProgress = false;
+        clearTimeout(animationTimeout);
+        if (queuedSkipAction) {
+          console.log('[FR-NCF] AnimationSequencer: Animation complete, executing queued action');
+          queuedSkipAction();
+          queuedSkipAction = null;
+        }
+      },
+      
+      /**
+       * Marks animation as in-flight with automatic timeout (1600ms).
+       * Ensures animation state doesn't get stuck if UI doesn't call animationComplete().
+       */
+      startAnimation() {
+        animationInProgress = true;
+        clearTimeout(animationTimeout);
+        animationTimeout = setTimeout(() => {
+          console.warn('[FR-NCF] AnimationSequencer: Auto-timeout (animation took too long)');
+          this.animationComplete();
+        }, 1600);
+        console.log('[FR-NCF] AnimationSequencer: Animation started');
+      }
+    };
+  })();
+
+  // --- ScrollStateManager Module ---
+  // Prevents race conditions by gating evaluations during scroll-back states
+  const ScrollStateManager = (() => {
+    const STATE_ENUM = { NEUTRAL: 0, SCROLLING_UP: 1, SCROLLING_DOWN: 2 };
+    let currentState = STATE_ENUM.NEUTRAL;
+    let stateTimeout = null;
+    
+    return {
+      /**
+       * Update scroll state and auto-reset after timeout.
+       * CRITICAL: Gates all skip evaluations when user is scrolling.
+       */
+      setState(newState) {
+        currentState = newState;
+        clearTimeout(stateTimeout);
+        
+        if (newState !== STATE_ENUM.NEUTRAL) {
+          stateTimeout = setTimeout(() => {
+            currentState = STATE_ENUM.NEUTRAL;
+            console.log('[FR-NCF] ScrollStateManager: State reset to NEUTRAL after timeout');
+          }, 1500);
+          console.log(`[FR-NCF] ScrollStateManager: State changed to ${newState === STATE_ENUM.SCROLLING_UP ? 'SCROLLING_UP' : 'SCROLLING_DOWN'}`);
+        }
+      },
+      
+      /**
+       * Check if it's safe to evaluate skip logic.
+       * Returns false when user is scrolling to prevent race conditions.
+       */
+      canEvaluateSkip() {
+        const safe = currentState === STATE_ENUM.NEUTRAL;
+        if (!safe) {
+          console.log(`[FR-NCF] ScrollStateManager: Blocking evaluation - in state ${currentState}`);
+        }
+        return safe;
+      },
+      
+      /**
+       * Get current scroll state for debugging.
+       */
+      getState() {
+        return Object.entries(STATE_ENUM).find(([, val]) => val === currentState)?.[0] || 'UNKNOWN';
+      }
+    };
+  })();
 
   // --- Performance Optimization: Creator Cache ---
   let cachedCreator = null;
@@ -818,6 +931,13 @@
    * Logic Gate: Prevents spiraling and ensures synchronized skipping.
    */
   const evaluateSkipGate = (force = false) => {
+    // CRITICAL GATE: Don't evaluate skip logic while user is scrolling
+    // This prevents race conditions between multiple observers
+    if (!ScrollStateManager.canEvaluateSkip() && !force) {
+      console.log('[FR-NCF] evaluateSkipGate blocked by scroll state manager');
+      return;
+    }
+    
     if (!currentActiveReelId || (STATS.isSkipping && !force)) return;
 
     const currentCreator = getCachedCreator();
@@ -917,7 +1037,7 @@
             cachedCreator = null; // Invalidate creator cache
             // CRITICAL: Don't evaluate skip gate when user is scrolling back up
             // This prevents auto-scroll when user deliberately scrolls to review blocked reels
-            if (!isScrollingUp) {
+            if (!isScrollingUp && ScrollStateManager.canEvaluateSkip()) {
               evaluateSkipGate();
             } else {
               // Still show the blocked placeholder when scrolling back to a handled reel
@@ -1425,7 +1545,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                 addToLog(currentCreator, 'Genre');
                 STATS.lastBlockedCreator = currentCreator;
                 
-                // Visual feedback: Flash the button between blue and red
+                // Start animation sequence and flash the button
+                AnimationSequencer.startAnimation();
                 console.log('[FR-NCF] About to call flashGenreButton with element:', target);
                 flashGenreButton(target);
                 
@@ -1434,10 +1555,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                   addToRecentBlocked(currentActiveReelId);
                 }
                 
-                // Wait for flash to complete (1500ms) then add pause time (200ms) = 1700ms total
-                // The lock is already set, so no race conditions can occur
-                setTimeout(() => {
-                  console.log('[FR-NCF] Flash complete timeout - initiating skip');
+                // Queue skip action to execute after animation completes
+                const skipAction = () => {
+                  console.log('[FR-NCF] Animation sequence complete - initiating skip');
                   // Get fresh activeVideo reference at skip time (not stale from click time)
                   const main = document.querySelector('div[role="main"]');
                   const currentActiveVideo = main?.querySelector('video');
@@ -1445,7 +1565,20 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                   if (currentActiveVideo) {
                     skipToNextReel(currentActiveVideo, true); // Force skip when genre is blocked
                   }
-                }, 1700);
+                  AnimationSequencer.animationComplete();
+                };
+                
+                AnimationSequencer.queueSkipAction(skipAction);
+                
+                // Fallback timeout in case animation state doesn't clear
+                setTimeout(() => {
+                  if (AnimationSequencer.getState !== undefined) {
+                    // Already handled by animation sequencer
+                  } else {
+                    // Fallback for safety
+                    AnimationSequencer.animationComplete();
+                  }
+                }, 1800);
               }
             }
             saveFilters();
@@ -2200,6 +2333,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    * Logic to check the current Reel and skip if necessary
    */
   const checkAndEnforceSkip = () => {
+    // CRITICAL GATE: Don't enforce skip while user is scrolling
+    // This prevents fighting against user's manual navigation
+    if (!ScrollStateManager.canEvaluateSkip()) {
+      console.log('[FR-NCF] checkAndEnforceSkip blocked by scroll state manager');
+      return;
+    }
+    
     const main = document.querySelector('div[role="main"]');
     const video = main?.querySelector('video');
     

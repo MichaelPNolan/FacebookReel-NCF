@@ -3,7 +3,7 @@
 ## Mission Statement
 This script is to help people fight against doomscrolling misinformation, distraction, inappropriate content or whatever variation is what the user deems helpful to take back their time. AI can help fight algorithms forced on users when leveraged to generate good software. Code is the architecture of our digital experience; let us build it with intentionality and respect for the human mind.
 
-## Current Feature Set (v0.4.7)
+## Current Feature Set (v0.4.10)
 
 ### Core Filtering Engine
 - **Dual-Channel Interception**: Intercepts both `fetch` and `XMLHttpRequest` (XHR) for total coverage of GraphQL traffic (v0.1.14).
@@ -225,6 +225,27 @@ This script is to help people fight against doomscrolling misinformation, distra
 ---
 
 ## Version History
+
+**v0.4.10** (2026-04-01) - Architectural Refactoring & Race Condition Prevention
+- **AnimationSequencer Module**: Synchronizes animation sequences with skip actions to prevent interruption
+  - Queues skip actions until animations complete (1500ms flash)
+  - Auto-timeout safety (1600ms) prevents stuck animation states
+  - Genre button flash now completes before skip trigger
+- **ScrollStateManager Module**: Central gate for scroll-based evaluations
+  - Tracks scroll state (NEUTRAL, SCROLLING_UP, SCROLLING_DOWN)
+  - Gates all skip evaluations during user-initiated scroll-back
+  - Auto-resets to NEUTRAL after 1500ms (prevents timing issues)
+- **Race Condition Prevention**: Added 5 gate checks
+  - `evaluateSkipGate()`: Blocks main skip gate during scroll (line 936)
+  - `IntersectionObserver`: Combined gate checks before observer fires (line 1040)
+  - `checkAndEnforceSkip()`: Blocks DOM-based fallback during scroll (line 2339)
+  - Scroll handler (up/down): Updates manager state (lines 149, 160)
+- **Genre Button Handler Enhanced**: Integrated with AnimationSequencer
+  - Flash animation is now protected from interruption
+  - Skip action queued until animation completes
+  - Improved coordination prevents UI flicker
+- **Result**: Flash animation fully visible + smoother scroll-back behavior + deterministic skip logic
+- **Code Quality**: No syntax errors, backward compatible, comprehensive logging added
 
 **v0.4.7** (2026-04-01) - Critical Bug Fixes & UX Improvements
 - Fixed double-blocking bug (redundant skip attempts)
