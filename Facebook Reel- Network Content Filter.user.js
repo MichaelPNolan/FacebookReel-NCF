@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.6.0
+// @version     0.7.1
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -91,22 +91,120 @@
   // Volatile session list of the last 200 reels seen. 
   // Ensures blocked reels retain their identity on scroll-back.
   const SESSION_REEL_REGISTRY = new Map(); // id -> { name, isBlocked, timestamp }
-  const MAX_REGISTRY_SIZE = 200;
+  const MAX_REGISTRY_SIZE = 100; // Reduced from 200 to prevent memory issues
 
-  const updateReelRegistry = (id, name, isBlocked = false) => {
-    if (!id) return;
-    if (SESSION_REEL_REGISTRY.has(id)) {
-      const entry = SESSION_REEL_REGISTRY.get(id);
-      if (name && name !== 'Unknown') entry.name = name;
-      if (isBlocked) entry.isBlocked = true;
-      entry.timestamp = Date.now();
-    } else {
-      if (SESSION_REEL_REGISTRY.size >= MAX_REGISTRY_SIZE) {
-        const oldestKey = SESSION_REEL_REGISTRY.keys().next().value;
-        SESSION_REEL_REGISTRY.delete(oldestKey);
+  /**
+   * Enhanced updateReelRegistry with better fallback chains and logging
+   */
+  // Enhanced reel tracking with fallback chains and registry management
+  const updateReelRegistry = (reelId, creatorName, isBlocked = false) => {
+      if (!reelId) return;                                                                                                                                                                                                                               
+                                             
+      // Prioritize network data if available                                                                                                                                                                                                            
+      if (CREATOR_DATA_MAP.has(reelId)) {                                                                                                                                                                                                                
+          creatorName = CREATOR_DATA_MAP.get(reelId);                                                                                                                                                                                                    
+          console.log(`[FR-NCF] Registry: Using network creator for ${reelId}: ${creatorName}`);                                                                                                                                                         
+      }                                                                                                                                                                                                                                                  
+                                                                                                                                                                                                                                                         
+      // Fallback to DOM scraping if network data is missing                                                                                                                                                                                             
+      if (!creatorName || creatorName === 'Unknown') {                                                                                                                                                                                                   
+          const activeReel = getActiveReel();                                                                                                                                                                                                            
+          if (activeReel) {                                                                                                                                                                                                                              
+              creatorName = getReelAuthor(activeReel);
+              console.log(`[FR-NCF] Registry: Using DOM creator for ${reelId}: ${creatorName}`);                                                                                                                                                         
+          }                                                                                                                                                                                                                                              
+      }                                                                                                                                                                                                                                                  
+                                                                                                                                                                                                                                                         
+      // Registry management with size constraints                                                                                                                                                                                                       
+      if (SESSION_REEL_REGISTRY.has(reelId)) {                                                                                                                                                                                                           
+          const entry = SESSION_REEL_REGISTRY.get(reelId);                                                                                                                                                                                               
+          if (creatorName && creatorName !== 'Unknown') {                                                                                                                                                                                                
+              entry.name = creatorName;                                                                                                                                                                                                                  
+              console.log(`[FR-NCF] Registry: Updated name for ${reelId}: ${creatorName}`);                                                                                                                                                              
+          }                                                                                                                                                                                                                                              
+          if (isBlocked) entry.isBlocked = true;                                                                                                                                                                                                         
+          entry.timestamp = Date.now();                                                                                                                                                                                                                  
+      } else {                                                                                                                                                                                                                                           
+          if (SESSION_REEL_REGISTRY.size >= MAX_REGISTRY_SIZE) {                                                                                                                                                                                         
+              const oldestKey = SESSION_REEL_REGISTRY.keys().next().value;                                                                                                                                                                               
+              SESSION_REEL_REGISTRY.delete(oldestKey);                                                                                                                                                                                                   
+              console.log(`[FR-NCF] Registry: Removed oldest entry for ${oldestKey}`);                                                                                                                                                                   
+          }                                                                                                                                                                                                                                              
+          SESSION_REEL_REGISTRY.set(reelId, {                                                                                                                                                                                                            
+              name: creatorName || 'Unknown',                                                                                                                                                                                                            
+              isBlocked,                                                                                                                                                                                                                                 
+              timestamp: Date.now()                                                                                                                                                                                                                      
+          });                                                                                                                                                                                                                                            
+          console.log(`[FR-NCF] Registry: Added new entry for ${reelId}: ${creatorName || 'Unknown'}`);                                                                                                                                                  
+      }                                                                                                                                                                                                                                                  
+  }; 
+
+  // Unified registration function with enhanced fallback chains
+  const registerReel = (reelId, creatorName, isBlocked = false) => {
+      if (!reelId) return;
+
+      // Prioritize network data if available
+      if (CREATOR_DATA_MAP.has(reelId)) {
+          creatorName = CREATOR_DATA_MAP.get(reelId);
+          console.log(`[FR-NCF] RegisterReel: Using network creator for ${reelId}: ${creatorName}`);
       }
-      SESSION_REEL_REGISTRY.set(id, { name: name || 'Unknown', isBlocked, timestamp: Date.now() });
-    }
+
+      // Fallback to DOM scraping if network data is missing
+      if (!creatorName || creatorName === 'Unknown') {
+          const activeReel = getActiveReel();
+          if (activeReel) {
+              creatorName = getReelAuthor(activeReel);
+              console.log(`[FR-NCF] RegisterReel: Using DOM creator for ${reelId}: ${creatorName}`);
+          }
+      }
+
+      // Registry management with size constraints
+      if (SESSION_REEL_REGISTRY.has(reelId)) {
+          const entry = SESSION_REEL_REGISTRY.get(reelId);
+          if (creatorName && creatorName !== 'Unknown') {
+              entry.name = creatorName;
+              console.log(`[FR-NCF] Registry: Updated name for ${reelId}: ${creatorName}`);
+          }
+          if (isBlocked) entry.isBlocked = true;
+          entry.timestamp = Date.now();
+      } else {
+          if (SESSION_REEL_REGISTRY.size >= MAX_REGISTRY_SIZE) {
+              const oldestKey = SESSION_REEL_REGISTRY.keys().next().value;
+              SESSION_REEL_REGISTRY.delete(oldestKey);
+              console.log(`[FR-NCF] Registry: Removed oldest entry for ${oldestKey}`);
+          }
+          SESSION_REEL_REGISTRY.set(reelId, {
+              name: creatorName || 'Unknown',
+              isBlocked,
+              timestamp: Date.now()
+          });
+          console.log(`[FR-NCF] Registry: Added new entry for ${reelId}: ${creatorName || 'Unknown'}`);
+      }
+  };
+
+  // Enhanced logging function with registry association
+  const logReelState = (reelId, creatorName = 'Unknown') => {
+      if (!reelId) return;
+
+      // Ensure registry entry exists before logging
+      if (!SESSION_REEL_REGISTRY.has(reelId)) {
+          registerReel(reelId, creatorName);
+      }
+
+      // Generate consistent log entry
+      const logEntry = `[REEL] ${reelId} | [BY] ${creatorName}`;
+
+      // Maintain log size constraint
+      if (STATS.reelIdLogs.length > 200) {
+          STATS.reelIdLogs.shift();
+      }
+      STATS.reelIdLogs.push(logEntry);
+
+      // Console logging with debug indicator
+      console.log(`[FR-NCF] Reel ID logged: ${logEntry}`);
+
+      // Update HUD with latest entry
+      updateUI();
   };
 
   // --- Refactored State Management ---
@@ -425,10 +523,10 @@
     if (!cachedCreator) {
       cachedCreator = getCurrentCreatorFromDOM();
       lastCachedId = currentId;
-      // Update tracking for the transition to "LAST" field
-      if (cachedCreator && cachedCreator !== 'Unknown') {
-        STATS.activeCreatorName = cachedCreator;
-      }
+    }
+    // v0.6.3: Consistently update activeCreatorName tracking for transition to LAST
+    if (cachedCreator && cachedCreator !== 'Unknown') {
+      STATS.activeCreatorName = cachedCreator;
     }
     return cachedCreator;
   };
@@ -996,7 +1094,7 @@
     setInterval(observeContainers, 5000);
   };
 
-  const skipToNextReel = (targetMedia, force = false) => {
+  const skipToNextReel = (targetMedia, force = false, expectedId = null) => {
     const now = Date.now();
     const timeSinceLastSkip = now - STATS.lastSkipTime;
 
@@ -1008,6 +1106,19 @@
     }
 
     if (STATS.isSkipping && !force) return;
+
+    // v0.6.2: Identity Guard. If an expected ID was provided (e.g. from a delayed genre block),
+    // verify we are still looking at that card before performing any UI or navigation actions.
+    if (targetMedia && expectedId) {
+      const container = targetMedia.closest('div[role="article"], div[data-testid="reel_container"]');
+      const actualId = getReelId(container);
+      if (actualId && actualId !== expectedId) {
+        console.warn(`[FR-NCF] skipToNextReel aborted: ID mismatch (${actualId} vs expected ${expectedId}).`);
+        STATS.isSkipping = false;
+        return;
+      }
+    }
+
     STATS.isSkipping = true;
     cachedCreator = null;
     STATS.lastSkipTime = now;
@@ -1067,7 +1178,8 @@
     isConsoleOpen: false, // Toggle state for console HUD window (new v0.4.2)
     consoleLogs: [], // Store console logs for display (last 100)
     discoveredTextStream: [], // Live stream of discovered nearby/descriptive text (new v0.4.2)
-    consoleMode: 'logs', // Toggle between 'logs' and 'text' view
+    reelIdLogs: [], // NEW v0.6.4: Track ReelID transitions
+    consoleMode: 'logs', // Toggle between 'logs', 'text', and 'reelid' view
     // Analytics: Track blocking method effectiveness
     blockMethodStats: {
       network: 0, // GraphQL intercept (best - prevents download)
@@ -1287,11 +1399,30 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    */
   const getReelId = (node) => {
     if (!node) return null;
-    return node.getAttribute('data-video-id') || 
-           node.id || 
-           node.querySelector('video, audio')?.getAttribute('data-video-id') || 
-           node.dataset?.videoid || 
-           null;
+    // v0.6.7: Comprehensive identity extraction (URL + Attributes)
+    // 1. Try common data attributes and numeric element ID
+    let id = node.getAttribute('data-video-id') || 
+             node.getAttribute('data-id') || 
+             node.dataset?.videoid ||
+             (node.id && /^\d+$/.test(node.id) ? node.id : null);
+             
+    // 2. Try URL patterns in links (highly reliable for Reels)
+    if (!id || !/^\d+$/.test(id)) {
+      const reelLink = node.querySelector('a[href*="/reels/"]');
+      if (reelLink) {
+        const href = reelLink.getAttribute('href');
+        const match = href.match(/\/reels\/(\d+)/);
+        if (match) id = match[1];
+      }
+    }
+
+    // 3. Fallback to child media attributes
+    if (!id || !/^\d+$/.test(id)) {
+      id = node.querySelector('video, audio')?.getAttribute('data-video-id');
+    }
+
+    if (id && !/^\d+$/.test(id)) id = null;
+    return id || null;
   };
 
   /**
@@ -1528,6 +1659,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                 addToLog(currentCreator, 'Genre');
                 STATS.lastBlockedCreator = currentCreator;
                 
+                const targetIdAtClick = STATS.currentReelId;
                 // Start animation sequence and flash the button
                 AnimationSequencer.startAnimation();
                 console.log('[FR-NCF] About to call flashGenreButton with element:', target);
@@ -1546,7 +1678,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                   const currentActiveVideo = main?.querySelector('video');
                   
                   if (currentActiveVideo) {
-                    skipToNextReel(currentActiveVideo, true); // Force skip when genre is blocked
+                    skipToNextReel(currentActiveVideo, true, targetIdAtClick); // Force skip with identity tether
                   }
                 };
                 
@@ -1933,14 +2065,18 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             STATS.isConsoleOpen = false;
             updateUI();
           } else if (target?.id === 'fr-console-clear') {
-            if (STATS.consoleMode === 'text') {
-              STATS.discoveredTextStream = [];
-            } else {
-              STATS.consoleLogs = [];
-            }
+            // v0.6.4: Clear appropriate log based on mode
+            if (STATS.consoleMode === 'text') STATS.discoveredTextStream = [];
+            else if (STATS.consoleMode === 'reelid') STATS.reelIdLogs = [];
+            else STATS.consoleLogs = [];
+            
             updateUI();
           } else if (target?.id === 'fr-console-mode-toggle') {
-            STATS.consoleMode = STATS.consoleMode === 'logs' ? 'text' : 'logs';
+            // v0.6.4: Cycle through 3 console modes
+            if (STATS.consoleMode === 'logs') STATS.consoleMode = 'text';
+            else if (STATS.consoleMode === 'text') STATS.consoleMode = 'reelid';
+            else STATS.consoleMode = 'logs';
+            
             updateUI();
           }
         };
@@ -1964,7 +2100,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       consoleHud.querySelector('#fr-console-header-ui').innerHTML = `
         <strong style="color:#00ff41;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong>
         <div>
-          <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : '#033'}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:8px;">${STATS.consoleMode === 'text' ? 'TEXT' : 'LOGS'}</button>
+          <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button>
           <button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:9px;">Clr</button>
           <button id="fr-console-close" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">X</button>
         </div>
@@ -1974,25 +2110,36 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       consoleHud.querySelector('#fr-console-summary-ui').innerHTML = `
         <div style="color:${wasPinned ? '#00ff41' : '#ff9800'}; margin-bottom:8px; padding:4px; background:#001a00; border-left:2px solid ${wasPinned ? '#00ff41' : '#ff9800'}; font-size:9px;">
           ${wasPinned ? 'Real-time updates active.' : 'Viewing history - Scroll to bottom to resume.'}<br>
-          Stream: ${STATS.discoveredTextStream.length}/100 | Harvested: ${STATS.harvestedTexts.length}
+          Stream: ${STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length)}/100 | Mode: ${STATS.consoleMode}
         </div>
       `;
 
       // Update Log Content only if at bottom (to prevent "dancing" while reading)
-      if (wasPinned) {
-        const contentDisplay = STATS.consoleMode === 'text' 
-          ? (STATS.discoveredTextStream.slice(-60).map(text => 
-              `<div style="margin:3px 0; padding:3px; background:#002200; border-left:2px solid #00cc00; padding-left:4px;">${text}</div>`
-            ).join('') || '<div style="color:#666; padding:10px;">Waiting for human descriptions...</div>')
-          : (STATS.consoleLogs.slice(-60).map(log => 
-              `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px;">${log}</div>`
-            ).join('') || '<div style="color:#666; padding:10px;">No debug logs yet...</div>');
+      // v0.6.8: Ensure content updates if mode changed or count changed, regardless of "Waiting" state
+      const logLength = STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length);
+      const lastCount = parseInt(scrollArea.getAttribute('data-last-count') || '0');
 
-        // Only update DOM if the content has actually changed to minimize layout thrashing
-        if (scrollArea.getAttribute('data-last-mode') !== STATS.consoleMode || scrollArea.childElementCount !== (STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : STATS.consoleLogs.length)) {
+      if (wasPinned || scrollArea.innerHTML.includes('Waiting')) {
+        let contentDisplay = '';
+        if (STATS.consoleMode === 'text') {
+          contentDisplay = STATS.discoveredTextStream.slice(-60).map(text => 
+            `<div style="margin:3px 0; padding:3px; background:#002200; border-left:2px solid #00cc00; padding-left:4px;">${text}</div>`
+          ).join('') || '<div style="color:#666; padding:10px;">Waiting for human descriptions...</div>';
+        } else if (STATS.consoleMode === 'reelid') {
+          contentDisplay = STATS.reelIdLogs.slice(-60).map(log => 
+            `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px; color:#ff00ff;">${log}</div>`
+          ).join('') || '<div style="color:#666; padding:10px;">Waiting for ReelID transitions...</div>';
+        } else {
+          contentDisplay = STATS.consoleLogs.slice(-60).map(log => 
+            `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px;">${log}</div>`
+          ).join('') || '<div style="color:#666; padding:10px;">No debug logs yet...</div>';
+        }
+
+        if (scrollArea.getAttribute('data-last-mode') !== STATS.consoleMode || lastCount !== logLength) {
             scrollArea.innerHTML = contentDisplay;
             scrollArea.scrollTop = scrollArea.scrollHeight;
             scrollArea.setAttribute('data-last-mode', STATS.consoleMode);
+            scrollArea.setAttribute('data-last-count', logLength);
         }
       }
     } else if (consoleHud) {
@@ -2362,21 +2509,39 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const activeReel = getActiveReel();
     const reelId = getReelId(activeReel);
     const media = activeReel?.querySelector('video, audio');
-    
+
     // --- IDENTITY SYNCHRONIZATION (v0.6.0) ---
-    // Use the Card Container's unique ID as the primary detection mechanism.
-    // This works even if the card is blocked and media is removed.
-    if (reelId && reelId !== STATS.currentReelId) {
-      console.log(`[FR-NCF] Card Transition: ${STATS.currentReelId} -> ${reelId}`);
+    // v0.6.9: Strictly track transitions by valid ID or "searching" state
+    const effectiveId = reelId || (activeReel ? 'searching' : 'none');
+    
+    if (activeReel && effectiveId !== STATS.currentReelId && effectiveId !== 'searching') {
+      console.log(`[FR-NCF] Card Transition: ${STATS.currentReelId} -> ${effectiveId}`);
       
-      // SHIFT: Move current identity to "LAST" before identifying new reel
-      if (STATS.activeCreatorName && STATS.activeCreatorName !== 'Unknown') {
-        STATS.previousCreatorName = STATS.activeCreatorName;
+      // REELID MODE LOGGING: Record the transition immediately (v0.7.1: use "none" fallback)
+      const creatorName = getReelAuthor(activeReel) || (reelId ? SESSION_REEL_REGISTRY.get(reelId)?.name : null) || (effectiveId === 'none' ? 'none' : 'Unknown');
+      const logEntry = `[REEL] ${effectiveId} | [BY] ${creatorName}`;
+      STATS.reelIdLogs.push(logEntry);
+      if (STATS.reelIdLogs.length > 100) STATS.reelIdLogs.shift();
+
+      // --- 0.7.1 Refactored Transition Logic (Race Condition Prevention) ---
+      // 1. Capture the "About to be Old" data safely
+      const lastCreator = STATS.activeCreatorName;
+
+      // 2. Only shift to "Previous" if we actually have a valid name to move
+      if (lastCreator && lastCreator !== 'Unknown' && lastCreator !== 'Searching...' && lastCreator !== '') {
+          STATS.previousCreatorName = lastCreator;
       }
-      STATS.activeCreatorName = ''; // Reset current for the new detection cycle
-      
-      STATS.currentReelId = reelId;
-      
+
+      // 3. Perform the ID Swap
+      STATS.currentReelId = effectiveId;
+
+      // 4. Pre-populate name to avoid HUD flicker or show searching status
+      if (creatorName && creatorName !== 'Unknown' && creatorName !== 'none') {
+          STATS.activeCreatorName = creatorName;
+      } else {
+          STATS.activeCreatorName = effectiveId === 'none' ? 'none' : 'Searching...'; 
+      }
+
       // Force immediate cache invalidation and reset for new card
       cachedCreator = null; 
       STATS.authorRetryCount = 0;
@@ -2408,6 +2573,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
       updateReelRegistry(reelId, currentCreator);
+      
+      // NEW v0.6.7: Update the reelId console log if it was previously Unknown
+      // This ensures "reelid" mode accurately reflects the identity once detected
+      const lastLogIndex = STATS.reelIdLogs.findIndex(l => l.startsWith(`[REEL] ${reelId}`) && (l.includes('[BY] Unknown') || l.includes('[BY] none') || l.includes('[BY] searching')));
+      if (lastLogIndex !== -1 && currentCreator !== 'Unknown') {
+        STATS.reelIdLogs[lastLogIndex] = `[REEL] ${reelId} | [BY] ${currentCreator}`;
+      }
     }
 
     if (win.location.href.includes('reel') && currentCreator) {
@@ -2455,7 +2627,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         if (reelId) SESSION_HANDLED_IDS.add(reelId);
         
         addToRecentSkips(reelId);
-        skipToNextReel(media);
+        skipToNextReel(media, false, reelId);
       }
     } else if (win.location.href.includes('reel') && !currentCreator && media) {
       if (STATS.authorRetryCount < 15) {
