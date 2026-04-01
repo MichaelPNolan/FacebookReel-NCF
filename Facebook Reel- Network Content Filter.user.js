@@ -425,6 +425,10 @@
     if (!cachedCreator) {
       cachedCreator = getCurrentCreatorFromDOM();
       lastCachedId = currentId;
+      // Update tracking for the transition to "LAST" field
+      if (cachedCreator && cachedCreator !== 'Unknown') {
+        STATS.activeCreatorName = cachedCreator;
+      }
     }
     return cachedCreator;
   };
@@ -1044,6 +1048,7 @@
     error: '',
     lastBlockedCreator: PERSISTENT_STATS.lastBlockedCreator || 'None',
     activeCreatorName: '', // Tracks current reel's creator for transition to LAST
+    previousCreatorName: '', // Tracks the creator of the previous reel seen
     lastSkippedCreator: '', // Prevent skip loops
     skipAttemptCount: 0, // Track consecutive failures to skip same content
     isSkipping: false, // State lock to prevent double-skips
@@ -1362,7 +1367,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const activeReel = getActiveReel();
     if (!activeReel) return null;
     
-    const id = getReelId(activeReel);
+    // v0.6.1: Aggressive identity recovery. Use the observer's current ID if DOM-scraping fails.
+    // This ensures CURR identity persists even after a reel is blocked and media is removed.
+    const id = getReelId(activeReel) || STATS.currentReelId;
+    
     let name = getReelAuthor(activeReel);
 
     // PERSISTENCE: Save discovered name to registry
@@ -2004,7 +2012,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Dynamic Search status for UI
     const searchingHtml = STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>';
     const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>`;
-    const lastPart = SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${STATS.lastBlockedCreator}</span>`;
+    const lastPart = SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${STATS.previousCreatorName || 'None'}</span>`;
     const separator = (currPart && lastPart) ? ' | ' : '';
     const diagnosticLine = (currPart || lastPart) ? (currPart + separator + lastPart + '<br>') : '';
 
@@ -2360,6 +2368,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // This works even if the card is blocked and media is removed.
     if (reelId && reelId !== STATS.currentReelId) {
       console.log(`[FR-NCF] Card Transition: ${STATS.currentReelId} -> ${reelId}`);
+      
+      // SHIFT: Move current identity to "LAST" before identifying new reel
+      if (STATS.activeCreatorName && STATS.activeCreatorName !== 'Unknown') {
+        STATS.previousCreatorName = STATS.activeCreatorName;
+      }
+      STATS.activeCreatorName = ''; // Reset current for the new detection cycle
+      
       STATS.currentReelId = reelId;
       
       // Force immediate cache invalidation and reset for new card
