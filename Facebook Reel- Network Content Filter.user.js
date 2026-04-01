@@ -237,52 +237,38 @@
       return;
     }
     
-    console.log('[FR-NCF] flashGenreButton START - Button:', button, 'Data-name:', button.getAttribute('data-name'));
+    console.log('[FR-NCF] flashGenreButton: Applying CSS animation class');
+    button.classList.add('fr-ncf-flash-blocked');
     
-    // Colors: #2196F3 = blue (normal), #ff4141 = red (blocked)
-    const blueColor = '#2196F3';
-    const redColor = '#ff4141';
-    const blueShadow = '0 0 20px rgba(33, 150, 243, 0.9)';
-    const redShadow = '0 0 20px rgba(255, 65, 65, 0.9)';
-    
-    // Store original colors so we can restore if needed
-    const originalColor = button.style.color;
-    const originalBorder = button.style.borderColor;
-    const originalShadow = button.style.boxShadow;
-    
-    let isRedState = false;
-    let flashCount = 0;
-    const maxFlashes = 6; // 6 state changes = 3 complete cycles over 1.5 seconds
-    
-    const flashInterval = setInterval(() => {
-      if (flashCount >= maxFlashes) {
-        clearInterval(flashInterval);
-        // End on red (blocked state)
-        button.style.color = redColor;
-        button.style.borderColor = redColor;
-        button.style.boxShadow = redShadow;
-        console.log('[FR-NCF] Genre button flash COMPLETE - ending in red');
-        return;
-      }
+    const onAnimationEnd = () => {
+      console.log('[FR-NCF] flashGenreButton: CSS Animation finished');
       
-      isRedState = !isRedState;
+      // Determine the final color based on the 4-state priority:
+      // Yellow (Managing) > Blue (Match/Member) > Red (Blocked Genre) > Green (Normal)
+      const gName = button.getAttribute('data-name');
+      const g = GENRE_DATA[gName];
+      const currentCreator = getCachedCreator();
       
-      if (isRedState) {
-        // Flash to red (blocked)
-        button.style.color = redColor;
-        button.style.borderColor = redColor;
-        button.style.boxShadow = redShadow;
-        console.log(`[FR-NCF] Flash cycle ${flashCount + 1}/6: RED`);
-      } else {
-        // Flash to blue (active)
-        button.style.color = blueColor;
-        button.style.borderColor = blueColor;
-        button.style.boxShadow = blueShadow;
-        console.log(`[FR-NCF] Flash cycle ${flashCount + 1}/6: BLUE`);
-      }
+      const isManaging = gName === STATS.managingGenre;
+      const isMatch = currentCreator && g?.creators?.includes(currentCreator);
+      const isBlocked = g?.blocked;
       
-      flashCount++;
-    }, 250); // 250ms per state = 1500ms total
+      const finalColor = isManaging ? '#ffff00' : (isMatch ? '#2196F3' : (isBlocked ? '#ff4141' : '#00ff41'));
+      const rgbaMap = { '#ffff00': '255, 255, 0', '#2196F3': '33, 150, 243', '#ff4141': '255, 65, 65', '#00ff41': '0, 255, 65' };
+      const shadowRGB = rgbaMap[finalColor] || '0, 255, 65';
+
+      button.style.color = finalColor;
+      button.style.borderColor = finalColor;
+      button.style.boxShadow = `0 0 20px rgba(${shadowRGB}, 0.9)`;
+      
+      button.classList.remove('fr-ncf-flash-blocked');
+      button.removeEventListener('animationend', onAnimationEnd);
+      
+      // Notify sequencer that we are done
+      AnimationSequencer.animationComplete();
+    };
+    
+    button.addEventListener('animationend', onAnimationEnd);
   };
 
   /**
@@ -334,29 +320,15 @@
     return {
       /**
        * Queues a skip action to occur after animation completes.
-       * Returns a promise that resolves when the action has been executed.
        */
-      async queueSkipAction(action) {
+      queueSkipAction(action) {
         queuedSkipAction = action;
         
         if (animationInProgress) {
           console.log('[FR-NCF] AnimationSequencer: Skip action queued (animation in progress)');
-          return new Promise(resolve => {
-            const checkInterval = setInterval(() => {
-              if (!animationInProgress) {
-                clearInterval(checkInterval);
-                if (queuedSkipAction) {
-                  queuedSkipAction();
-                  queuedSkipAction = null;
-                }
-                resolve();
-              }
-            }, 50);
-          });
         } else {
           console.log('[FR-NCF] AnimationSequencer: Executing skip action immediately');
           action();
-          return Promise.resolve();
         }
       },
       
@@ -1462,6 +1434,25 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         overflowY: 'auto'
       });
 
+      // Inject CSS Animations
+      const style = document.createElement('style');
+      style.textContent = `
+        @keyframes fr-ncf-flash-red-blue {
+          0%, 33%, 66%, 100% { 
+            color: #2196F3; border-color: #2196F3; 
+            box-shadow: 0 0 20px rgba(33, 150, 243, 0.9); 
+          }
+          16%, 50%, 83% { 
+            color: #ff4141; border-color: #ff4141; 
+            box-shadow: 0 0 20px rgba(255, 65, 65, 0.9); 
+          }
+        }
+        .fr-ncf-flash-blocked {
+          animation: fr-ncf-flash-red-blue 1.5s ease-in-out forwards !important;
+        }
+      `;
+      document.head.appendChild(style);
+
       ui.onclick = (e) => {
         e.stopPropagation();
         const target = e.target.closest('button');
@@ -1565,20 +1556,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                   if (currentActiveVideo) {
                     skipToNextReel(currentActiveVideo, true); // Force skip when genre is blocked
                   }
-                  AnimationSequencer.animationComplete();
                 };
                 
                 AnimationSequencer.queueSkipAction(skipAction);
-                
-                // Fallback timeout in case animation state doesn't clear
-                setTimeout(() => {
-                  if (AnimationSequencer.getState !== undefined) {
-                    // Already handled by animation sequencer
-                  } else {
-                    // Fallback for safety
-                    AnimationSequencer.animationComplete();
-                  }
-                }, 1800);
               }
             }
             saveFilters();
@@ -2062,14 +2042,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (SETTINGS.genreSortMode === 1) genreKeys.sort((a, b) => a.localeCompare(b));
     else if (SETTINGS.genreSortMode === 2) genreKeys.sort((a, b) => b.localeCompare(a));
 
-    const activeVideoForUI = Array.from(document.querySelectorAll('div[role="main"] video')).find(v => {
-      const rect = v.getBoundingClientRect();
-      return rect.top >= -100 && rect.top < (win.innerHeight / 2);
-    });
-    const activeReelForUI = activeVideoForUI?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
-    const foundMeta = STATS.isSkipping ? null : findReelMetaContext(activeReelForUI);
-    if (foundMeta) STATS.lastMetaContext = foundMeta;
-    
     const sortLabels = ['OFF', 'A-Z', 'Z-A'];
     const miniBtnStyle = 'background:#111; color:#0f4; border:1px solid #444; cursor:pointer; padding:0 4px; font-size:10px; line-height:1.2; height:18px;';
     
@@ -2490,9 +2462,24 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
   // --- Performance Optimization: Use RequestAnimationFrame instead of setInterval ---
   let lastCheckTime = 0;
+  let lastMetadataScan = 0;
   
   const performCheck = () => {
     const now = Date.now();
+
+    // Periodically update metadata context outside of the UI loop
+    if (now - lastMetadataScan > 2000 && !STATS.isSkipping) {
+      const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video')).find(v => {
+        const rect = v.getBoundingClientRect();
+        return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+      });
+      const activeReel = activeVideo?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+      if (activeReel) {
+        STATS.lastMetaContext = findReelMetaContext(activeReel);
+      }
+      lastMetadataScan = now;
+    }
+
     // Only run heavy checks every 1 second
     if (now - lastCheckTime > 1000) {
       hookConsole(); // Hook console if not already hooked
