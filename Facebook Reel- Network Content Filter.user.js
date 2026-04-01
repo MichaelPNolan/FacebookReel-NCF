@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.4.10
+// @version     0.5.12
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -80,6 +80,12 @@
   const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
   const GENRE_DATA = loadObj('fr_ncf_genres', {});
 
+  // --- Data Mapping for DOM Fallback (v0.5.9) ---
+  // Store creator and metadata info from network interception to use when DOM scraping fails
+  const CREATOR_DATA_MAP = new Map(); // video_id -> creator_name
+  const METADATA_MAP = new Map();     // video_id -> combined_metadata_text
+
+  const SESSION_WHITELISTED_IDS = new Set(); // Reels user manually unblocked
   // --- Refactored State Management ---
   const BANNED_VIDEO_IDS = new Set();
   let currentActiveReelId = null;
@@ -381,7 +387,7 @@
           stateTimeout = setTimeout(() => {
             currentState = STATE_ENUM.NEUTRAL;
             console.log('[FR-NCF] ScrollStateManager: State reset to NEUTRAL after timeout');
-          }, 1500);
+          }, 1200); // v0.5.4: Extended to 1200ms to allow 'smooth' scroll and snap-lock to settle
           console.log(`[FR-NCF] ScrollStateManager: State changed to ${newState === STATE_ENUM.SCROLLING_UP ? 'SCROLLING_UP' : 'SCROLLING_DOWN'}`);
         }
       },
@@ -427,6 +433,7 @@
 
   /**
    * Modular Navigation: Dispatches a trusted ArrowDown event.
+   * v0.5.0: Enhanced with Targeted Scroll to satisfy CSS Scroll-Snap requirements.
    */
   const triggerNextReel = (isForced = false) => {
     // Method 0: Direct Button Interaction (User suggested / Most reliable)
@@ -466,12 +473,25 @@
       scrollContainer.dispatchEvent(new KeyboardEvent('keypress', eventParams));
       scrollContainer.dispatchEvent(new KeyboardEvent('keyup', eventParams));
 
-      // Method 3: Brute Force Scroll (Used only as a fallback if keyboard events fail)
-      if (STATS.skipAttemptCount > 0) {
+      // Method 3: Targeted Scroll (Fixes CSS Scroll-Snap "Tug-of-War")
+      // Instead of generic scrollBy, we find the next reel sibling and scroll it into view.
+      // This tells the browser's snap engine exactly which element to lock onto.
+      const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video')).find(v => {
+        const rect = v.getBoundingClientRect();
+        return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+      });
+      const activeReel = activeVideo?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+
+      if (activeReel && activeReel.nextElementSibling) {
+        console.log('[FR-NCF] Navigation: scrollIntoView triggered on next reel sibling');
+        activeReel.nextElementSibling.scrollIntoView({ behavior: 'auto', block: 'start' });
+      } else if (STATS.skipAttemptCount > 0) {
+        // Ultimate fallback if no sibling is found
         scrollContainer.scrollBy({ top: win.innerHeight || 900, behavior: 'instant' });
+        console.log('[FR-NCF] Navigation: Brute force scroll fallback');
       }
     }
-    console.log('[FR-NCF] Navigation triggered: Keystroke Fallback');
+    console.log('[FR-NCF] Navigation triggered: Keystroke & Snap-Friendly Scroll');
   };
 
   /**
@@ -482,6 +502,30 @@
   const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false) => {
     if (!container) return;
     
+    // CRITICAL: Aggressively kill ALL video content in this container immediately and repeatedly
+    // This stops the "audio leak" common in React apps where the video is re-inserted after removal.
+    const killVideos = (root) => {
+      const videos = root.querySelectorAll('video');
+      if (videos.length > 0) {
+        videos.forEach(v => {
+          try {
+            v.pause();
+            v.muted = true;
+            v.volume = 0;
+            v.src = "";
+            v.removeAttribute("src");
+            v.load(); // Forces the player to stop and clear buffers
+            v.remove();
+          } catch (e) {
+            v.remove();
+          }
+        });
+        console.log(`[FR-NCF] Aggressive Video Cleanup: Killed ${videos.length} videos in blocked container.`);
+      }
+    };
+
+    killVideos(container);
+
     // If placeholder already exists, just update it if this is a scroll-back
     const existingPlaceholder = container.querySelector('.fr-ncf-placeholder');
     if (existingPlaceholder) {
@@ -502,27 +546,19 @@
     const placeholder = document.createElement('div');
     placeholder.className = 'fr-ncf-placeholder';
     Object.assign(placeholder.style, {
-      position: 'absolute',
-      top: '0',
-      left: '0',
-      width: '100%',
-      height: '100%',
-      backgroundColor: '#050505',
+      position: 'absolute', top: '0', left: '0', width: '100%', height: '100%',
+      backgroundColor: '#0a0a0a', // Slightly lighter than pure black to distinguish from "dead" screens
       color: '#e4e6eb',
-      display: 'flex',
-      flexDirection: 'column',
+      display: 'flex', flexDirection: 'column',
       justifyContent: 'center',
       alignItems: 'center',
       zIndex: '100',
       fontFamily: 'Segoe UI, Helvetica, Arial, sans-serif',
       textAlign: 'center',
       padding: '30px',
-      boxSizing: 'border-box'
+      boxSizing: 'border-box',
+      border: '1px solid #333'
     });
-    
-    const scrollBackNote = isScrollBack 
-      ? '<div style="margin-top: 20px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.1); font-size: 12px; color: #b0b3b8;">You scrolled back to this blocked content. Scroll down to continue.</div>'
-      : '';
     
     placeholder.innerHTML = `
       <div style="font-size: 64px; margin-bottom: 20px; filter: drop-shadow(0 0 10px rgba(255,65,65,0.3));">🛡️</div>
@@ -535,39 +571,24 @@
       </div>
       <div style="font-size: 13px; line-height: 1.5; color: #8a8d91; max-width: 320px; background: rgba(255,255,255,0.05); padding: 15px; border-radius: 8px;">
         This content was intercepted at the network level or identified via metadata. 
-        The video has been blocked and may not be played as its download was prevented to preserve your focus.
+        The video has been blocked and removed to preserve your focus and prevent audio leaks.
       </div>
-      <button class="fr-ncf-unblock-temp" style="margin-top: 40px; background: none; border: 1px solid #3e4042; color: #b0b3b8; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 12px; transition: all 0.2s;">
-        Unblock for this session?
+      <button class="fr-ncf-unblock-temp" style="margin-top: 30px; background: #1877f2; border: none; color: white; padding: 8px 20px; border-radius: 6px; cursor: pointer; font-weight: bold;">
+        Unblock & View
       </button>
-      ${scrollBackNote}
+      <div style="margin-top: 15px; font-size: 11px; color: #8a8d91;">(Requires scroll away/back to reload video)</div>
     `;
 
     const unblockBtn = placeholder.querySelector('.fr-ncf-unblock-temp');
     unblockBtn.onclick = (e) => {
       e.stopPropagation();
-      if (confirm(`Allow this reel by "${creator || 'Unknown'}" for the rest of this session?`)) {
-        SESSION_HANDLED_IDS.delete(currentActiveReelId);
-        BANNED_VIDEO_IDS.delete(currentActiveReelId);
-        placeholder.remove();
-        
-        const video = container.querySelector('video');
-        if (video) {
-          video.style.opacity = '1';
-          video.style.visibility = 'visible';
-          video.muted = false;
-          video.play();
-        }
-        container.style.visibility = 'visible';
-      }
+      const id = currentActiveReelId || container.id;
+      if (id) SESSION_WHITELISTED_IDS.add(id);
+      placeholder.innerHTML = '<div style="color:#00ff41; font-weight:bold;">Whitelisted! Scroll away and back to view.</div>';
+      setTimeout(() => placeholder.remove(), 2000);
     };
 
     container.appendChild(placeholder);
-    const video = container.querySelector('video');
-    if (video) {
-      video.pause();
-      video.style.visibility = 'hidden';
-    }
   };
 
   // --- Performance Optimization: AI Context Cache ---
@@ -586,6 +607,14 @@
     // Return cached result for same node
     if (nodeId && nodeId === cachedMetaContextId) {
       return cachedMetaContext;
+    }
+
+    // v0.5.9: Start with metadata intercepted from network if available
+    const networkMeta = nodeId && METADATA_MAP.get(nodeId);
+    if (networkMeta) {
+      cachedMetaContext = networkMeta;
+      cachedMetaContextId = nodeId;
+      return networkMeta;
     }
 
     const discoveredTexts = [];
@@ -913,43 +942,33 @@
     if (!currentActiveReelId || (STATS.isSkipping && !force)) return;
 
     const currentCreator = getCachedCreator();
-    const isInBlockedGenre = currentCreator && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
+    
+    // v0.5.6: Find specific genre name for better logging
+    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
+      GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
+    ) : null;
+    
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
-
-    const isBannedId = BANNED_VIDEO_IDS.has(currentActiveReelId);
-    const shouldBlock = isBannedId || isBlockedDirectly || isInBlockedGenre;
+    const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
     
     // Check if we have already auto-skipped this specific reel in the current session
     const isAlreadyHandled = SESSION_HANDLED_IDS.has(currentActiveReelId);
     const hasNotFired = force || !isAlreadyHandled;
 
     if (shouldBlock) {
-      const now = Date.now();
-      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : 'Genre');
+      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
       const main = document.querySelector('div[role="main"]');
       const activeVideo = main?.querySelector('video');
       const activeReel = activeVideo?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+      const isSameVideo = activeVideo?.src && (activeVideo.src === STATS.lastSkippedVideoSrc);
 
-      if (hasNotFired) {
-        // Check if this reel was recently blocked - if so, just show placeholder, don't skip
-        if (isRecentlyBlocked(currentActiveReelId)) {
-          console.log(`[FR-NCF] Reel recently blocked, showing placeholder instead of skipping: ${currentActiveReelId}`);
-          if (activeReel) showBlockedPlaceholder(activeReel, reason, currentCreator);
-          return;
-        }
-        
+      if (hasNotFired && !isSameVideo) {
+        console.log(`[FR-NCF] evaluateSkipGate: New content block [${reason}] -> ${currentActiveReelId}`);
         SESSION_HANDLED_IDS.add(currentActiveReelId);
-        lastSkippedId = currentActiveReelId;
-        STATS.skipAttemptCount = 0;
-        addToRecentBlocked(currentActiveReelId);
-
-        console.log(`[FR-NCF] Gate Passed: Skipping [${reason}] -> ${currentActiveReelId}`);
         
         const blockMethod = isBannedId ? 'network' : 'dom';
         addToLog(currentCreator || currentActiveReelId, reason, blockMethod);
-        if (currentCreator) STATS.lastBlockedCreator = currentCreator;
-        
-        // Inject placeholder and trigger skip
+
         if (activeReel) showBlockedPlaceholder(activeReel, reason, currentCreator);
         skipToNextReel(activeVideo, force);
         
@@ -957,28 +976,12 @@
           STATS.blocked++;
           saveStats();
         }
-      } else if (isAlreadyHandled) {
-        // SCROLL-BACK HANDLING: If user is scrolling back up, just show the blocked message
-        // Don't force another skip - respect the user's manual navigation choice
+
+        addToRecentBlocked(currentActiveReelId);
+      } else {
+        // Already handled or currently being skipped - just ensure visual protection
         if (activeReel) {
           showBlockedPlaceholder(activeReel, reason, currentCreator, isScrollingUp);
-          console.log(`[FR-NCF] Scroll-back detected: Showing blocked message for ${currentActiveReelId} (already handled)`);
-        }
-        
-        // Only attempt retry skip if user is actively scrolling down AND significant time has passed
-        if (!isScrollingUp && now - STATS.lastSkipTime > 2500) {
-          // Check if reel was recently blocked - if so, don't keep retrying
-          if (isRecentlyBlocked(currentActiveReelId)) {
-            console.log(`[FR-NCF] Reel recently blocked, stopping retry attempts for: ${currentActiveReelId}`);
-            return;
-          }
-          
-          // Stuck Logic: Only retry if significantly delayed, avoid hammering
-          STATS.skipAttemptCount++;
-          if (STATS.skipAttemptCount % 3 === 0) {
-            addToLog(currentCreator || currentActiveReelId, `Stuck-Retry:${STATS.skipAttemptCount}`, 'dom');
-          }
-          skipToNextReel(activeVideo, true); // Force skip on retry
         }
       }
     }
@@ -1070,33 +1073,40 @@
   };
 
   const skipToNextReel = (targetVideo, force = false) => {
+    const now = Date.now();
+    const timeSinceLastSkip = now - STATS.lastSkipTime;
+
+    // --- Debounce the Skip (v0.5.1) ---
+    // v0.5.4: Increased debounce to 1000ms to accommodate 'smooth' scroll duration
+    if (timeSinceLastSkip < 1000 && !force) {
+      console.log(`[FR-NCF] Skip debounced: only ${timeSinceLastSkip}ms since last skip.`);
+      return;
+    }
+
     if (STATS.isSkipping && !force) return;
     STATS.isSkipping = true;
     cachedCreator = null;
-    STATS.lastSkipTime = Date.now();
+    STATS.lastSkipTime = now;
     SESSION_HANDLED_IDS.add(currentActiveReelId); // Ensure current reel is marked as handled
 
     if (targetVideo) {
-      targetVideo.pause();
-      targetVideo.muted = true;
-      targetVideo.style.opacity = '0';
       STATS.lastSkippedVideoSrc = targetVideo.src;
 
       const reelContainer = targetVideo.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
       if (reelContainer) {
         const currentCreator = getCachedCreator();
-        const reason = BANNED_VIDEO_IDS.has(currentActiveReelId) ? 'Network' : 'Filter';
+        // v0.5.6: Use more descriptive reasons for placeholder
+        const reason = BANNED_VIDEO_IDS.has(currentActiveReelId) ? 'Network' : (BLOCKED_CREATORS.has(currentCreator) ? 'Creator' : 'Genre');
         showBlockedPlaceholder(reelContainer, reason, currentCreator);
       }
     }
 
     triggerNextReel(force);
     
-    // Set skip state to false after 2s to allow new reel to be fully loaded and evaluated
-    // This longer delay prevents the next reel triggering another skip while still loading
+    // Cooldown: Maintain lock for 1.5s to allow smooth transitions to settle
     setTimeout(() => { 
       STATS.isSkipping = false; 
-    }, 2000);
+    }, 1500);
     
     // Force UI update after new reel has time to load (2s) to ensure genre colors reflect new creator
     // This ensures the genre display properly resets to show which genres the NEW creator belongs to
@@ -1149,8 +1159,8 @@
   };
 
   const addToLog = (name, reason, blockMethod = 'unknown') => {
-    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    STATS.log.unshift(`[${timestamp}] ${name} (${reason})`);
+    // v0.5.6: Simplified format: Name (Reason/Genre) - No timestamps
+    STATS.log.unshift(`${name} (${reason})`);
     if (STATS.log.length > 5) STATS.log.pop();
     
     // Track blocking method effectiveness
@@ -1165,7 +1175,7 @@
     STATS.blockedList.unshift({
       creator: name,
       method: blockMethod + ':' + reason,
-      time: timestamp
+      time: new Date().toLocaleTimeString()
     });
     if (STATS.blockedList.length > 100) STATS.blockedList.pop();
     
@@ -1397,7 +1407,16 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     
     if (activeReel.innerText.includes('Suggested for you')) return 'Suggested for you';
 
-    return getReelAuthor(activeReel);
+    let name = getReelAuthor(activeReel);
+
+    // v0.5.9: Fallback to data intercepted from network if DOM scraping fails
+    const videoId = activeReel.id || activeReel.dataset?.videoid || activeReel.getAttribute('data-video-id');
+    if (!name && videoId && CREATOR_DATA_MAP.has(videoId)) {
+      name = CREATOR_DATA_MAP.get(videoId);
+      console.log(`[FR-NCF] Creator found via network fallback: ${name}`);
+    }
+
+    return name;
   };
 
   // Create/Update the on-screen debug indicator
@@ -2080,10 +2099,18 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
 
 
-    let logHtml = '<div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; color:#aaa;"><strong>ACTIVITY LOG:</strong></div>';
-    STATS.log.forEach(entry => {
-      logHtml += `<div style="font-size:9px; color:#ffff00; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${entry}</div>`;
-    });
+    // v0.5.2: Fixed height log container to prevent HUD jitter
+    let logHtml = `
+      <div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; height:85px; overflow:hidden; box-sizing:border-box;">
+        <div style="color:#aaa; font-weight:bold; margin-bottom:4px; font-size:10px;">ACTIVITY LOG:</div>
+        <div id="fr-log-entries" style="display:flex; flex-direction:column; gap:2px;">
+          ${STATS.log.map(entry => `
+            <div style="font-size:9px; color:#ffff00; height:12px; line-height:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+              ${entry}
+            </div>
+          `).join('')}
+        </div>
+      </div>`;
     
     const statsDisplay = SETTINGS.hideCounts ? '' : `
       <div id="fr-stats-container" style="cursor:context-menu; border-bottom:1px solid #222; margin-bottom:4px; padding-bottom:2px;" title="Right-click to reset counters">
@@ -2144,18 +2171,34 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
       // Try several common GraphQL paths for creator names
       const creatorName = (
+        obj.actors?.[0]?.name ||
         obj.owner?.name || obj.author?.name || obj.video_owner?.name || 
         obj.owner?.display_name || obj.user?.name || obj.owner?.id || 
         obj.persona?.name || ''
       ).trim();
       
+      // Extract and cache metadata (v0.5.9)
+      const msgText = obj.message?.text || '';
+      const hashtags = obj.message?.ranges?.map(r => r.entity?.name).filter(Boolean).join(' ') || '';
+      const combinedMeta = (msgText + ' ' + hashtags).trim();
+
+      if (videoId) {
+        if (creatorName) CREATOR_DATA_MAP.set(videoId, creatorName);
+        if (combinedMeta) METADATA_MAP.set(videoId, combinedMeta);
+        
+        // Maintain map sizes to prevent memory bloat
+        if (CREATOR_DATA_MAP.size > 200) CREATOR_DATA_MAP.delete(CREATOR_DATA_MAP.keys().next().value);
+        if (METADATA_MAP.size > 200) METADATA_MAP.delete(METADATA_MAP.keys().next().value);
+      }
+
       if (ALLOWED_CREATORS.has(creatorName)) return obj;
 
       // Check if creator is in a blocked genre
       const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
 
-      // Check against blocklists (creators and genres only)
-      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre;
+      // Check against blocklists (v0.5.9: including metadata pattern matching at network level)
+      const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
+      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre || isMetaMatch;
 
       if (shouldBlock) {
         if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
@@ -2166,7 +2209,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           }
           
           STATS.lastBlockedCreator = creatorName || 'Unknown';
-          addToLog(creatorName || 'Unknown', 'Network', 'network');
+          const reason = isMetaMatch ? 'Meta' : (isInBlockedGenre ? 'Genre' : 'Creator');
+          addToLog(creatorName || 'Unknown', reason, 'network');
         }
         
         console.log(`[FR-NCF] Filtered Reel from: ${creatorName}`);
@@ -2317,8 +2361,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     
     // Use video src to detect when a new video has actually loaded
     if (video && video.src !== STATS.currentVideoSrc) {
-      STATS.isSkipping = false; // Reset skip state because content changed
-      cachedCreator = null; // Invalidate creator cache
+      // v0.5.1: Do NOT reset STATS.isSkipping here. 
+      // Resetting on src change during a "snap-back" causes the bounce loop.
+      // Rely on the cooldown in skipToNextReel instead.
+      cachedCreator = null; 
 
       STATS.currentVideoSrc = video.src;
       STATS.skipAttemptCount = 0; // Reset attempts when content successfully changes
@@ -2336,14 +2382,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       setTimeout(() => { cachedCreator = null; updateUI(); }, 800);
     }
 
-    if (STATS.isSkipping) return;
-
-    // CRITICAL: Prevent MutationObserver from forcing skips when user is scrolling back
-    // This stops the "fighting against user" behavior when they deliberately scroll up
-    if (isScrollingUp) {
-      return;
-    }
-
     // Find the active reel container again for localized keyword check
     const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video'))
     .find(v => {
@@ -2355,68 +2393,59 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const currentCreator = getCachedCreator();
     
     if (win.location.href.includes('reel') && currentCreator) {
-      const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
+      // v0.5.6: Identify specific genre for log clarity
+      const matchedGenre = Object.keys(GENRE_DATA).find(gName => 
+        GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
+      );
       const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
+      const isBannedId = BANNED_VIDEO_IDS.has(currentActiveReelId);
+      const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
       
-      // If handled, ensure placeholder is present and stop jumping
-      if (currentActiveReelId && SESSION_HANDLED_IDS.has(currentActiveReelId)) {
-        const reason = isBlockedDirectly ? 'Creator' : 'Genre';
-        if (activeReel) showBlockedPlaceholder(activeReel, reason, currentCreator, isScrollingUp);
+      if (!shouldBlock) return;
+
+      // --- PHASE 1: BLOCKING ENFORCEMENT ---
+      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
+      
+      if (isScrollingUp) {
+        // SCROLL-BACK: User deliberately went back, show placeholder instead of skipping
+        if (activeReel) {
+          showBlockedPlaceholder(activeReel, reason, currentCreator, true);
+        }
         return;
       }
 
-      if ((isBlockedDirectly || isInBlockedGenre) && currentActiveReelId) {
-        BANNED_VIDEO_IDS.add(currentActiveReelId);
-        evaluateSkipGate();
-        return; // Prevent the second if block below from also running and double-blocking
+      // FIRST ENCOUNTER: Attempt to skip past it
+      if (activeReel) {
+        // Show placeholder as an immediate fail-safe to kill audio/video while skip is in progress
+        showBlockedPlaceholder(activeReel, reason, currentCreator, false);
       }
 
-      if (isBlockedDirectly || isInBlockedGenre) {
-        const now = Date.now();
-        const isSameVideo = video.src === STATS.lastSkippedVideoSrc;
-        const isSameCreator = currentCreator === STATS.lastSkippedCreator;
-        
-        // OPTIMIZATION: Only retry if:
-        // 1. It's a different video than last skip attempt, OR
-        // 2. Enough time has passed to indicate the video genuinely didn't advance
-        // This prevents hammering retries on already-loaded, stuck content
-        if (!isSameVideo || (now - STATS.lastSkipTime > 3000)) {
-          // Always update lastSkippedCreator to track current attempt
-          STATS.lastSkippedCreator = currentCreator;
-          STATS.lastSkipTime = now;
-          
-          if (isSameCreator) {
-            // Retrying same creator - always track in analytics, but reduce activity log spam
-            STATS.skipAttemptCount++;
-            const retryLogMsg = `DOM-Retry:${STATS.skipAttemptCount}`;
-            // Always add to blockedList for accurate analytics
-            addToLog(currentCreator, retryLogMsg, 'dom');
-            // But only show in activity log every 3rd attempt to reduce noise
-            if (STATS.skipAttemptCount % 3 !== 0) {
-              // Remove from activity log display to reduce spam, but keep in blockedList
-              STATS.log.shift();
-            }
-          } else {
-            // First block attempt for this creator
-            STATS.skipAttemptCount = 1;
-            const reason = isBlockedDirectly ? 'Creator' : 'Genre';
-            addToLog(currentCreator, `DOM:${reason}`, 'dom');
-          }
+      // --- PHASE 2: NAVIGATION ---
+      if (STATS.isSkipping || !ScrollStateManager.canEvaluateSkip()) {
+        return;
+      }
+
+      if (!currentActiveReelId) {
+        currentActiveReelId = activeReel?.getAttribute('data-video-id') || 
+                             activeReel?.querySelector('video')?.getAttribute('data-video-id');
+      }
+
+      if (currentActiveReelId && SESSION_WHITELISTED_IDS.has(currentActiveReelId)) return;
+      if (currentActiveReelId && (SESSION_HANDLED_IDS.has(currentActiveReelId) || isRecentlyBlocked(currentActiveReelId))) return;
+
+      // v0.6.1: Prevent "Unknown" blocks in DOM fallback
+      if (shouldBlock && (currentCreator || isBannedId)) {
+        const isSameVideo = video.src && (video.src === STATS.lastSkippedVideoSrc);
+
+        if (video.src && !isSameVideo) {
+          console.log(`[FR-NCF] checkAndEnforceSkip: Authoritative skip [${reason}]`);
+          addToLog(currentCreator, reason, 'dom');
           
           if (!SETTINGS.hideCounts) {
             STATS.blocked++;
             saveStats();
           }
           if (currentActiveReelId) SESSION_HANDLED_IDS.add(currentActiveReelId);
-          STATS.lastBlockedCreator = currentCreator;
-          
-          // Check if this reel was recently blocked - if so, don't skip again
-          if (isRecentlyBlocked(currentActiveReelId)) {
-            console.log(`[FR-NCF] Reel recently blocked (DOM check), showing placeholder instead: ${currentActiveReelId}`);
-            const reason = isBlockedDirectly ? 'Creator' : 'Genre';
-            if (activeReel) showBlockedPlaceholder(activeReel, reason, currentCreator);
-            return;
-          }
           
           addToRecentBlocked(currentActiveReelId);
           skipToNextReel(activeVideo);

@@ -3,7 +3,7 @@
 ## Mission Statement
 This script is to help people fight against doomscrolling misinformation, distraction, inappropriate content or whatever variation is what the user deems helpful to take back their time. AI can help fight algorithms forced on users when leveraged to generate good software. Code is the architecture of our digital experience; let us build it with intentionality and respect for the human mind.
 
-## Current Feature Set (v0.4.10)
+## Current Feature Set (v0.5.11)
 
 ### Core Filtering Engine
 - **Dual-Channel Interception**: Intercepts both `fetch` and `XMLHttpRequest` (XHR) for total coverage of GraphQL traffic (v0.1.14).

@@ -1,11 +1,11 @@
 # Facebook Reel Filter - Network Content Filter (NCF) Roadmap
 
-## Current Status: v0.4.10 (Architectural Refinement Complete)
+## Current Status: v0.5.11 (Logic Refinement & Robust Identification)
 
-**Latest Release**: 2026-04-01  
-**Stability**: HIGH - Race conditions eliminated through central coordination  
+**Latest Release**: 2026-04-02  
+**Stability**: HIGH - Identify Once/Log Once logic & Session Whitelisting active
 **Performance**: Optimized (6-8x improvement over v0.3, maintained in v0.4.10)  
-**User Experience**: Smooth, responsive, predictable - with animation visibility and scroll-back improvements
+**User Experience**: Smooth, responsive, predictable - Clean removal policy enforced
 
 ---
 
