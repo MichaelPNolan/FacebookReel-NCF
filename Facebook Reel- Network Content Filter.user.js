@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.5.12
+// @version     0.5.15
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -243,38 +243,22 @@
       return;
     }
     
-    console.log('[FR-NCF] flashGenreButton: Applying CSS animation class');
-    button.classList.add('fr-ncf-flash-blocked');
+    const genreName = button.getAttribute('data-name');
+    STATS.animatingGenreName = genreName;
+    console.log(`[FR-NCF] flashGenreButton: Starting animation for "${genreName}"`);
     
-    const onAnimationEnd = () => {
-      console.log('[FR-NCF] flashGenreButton: CSS Animation finished');
-      
-      // Determine the final color based on the 4-state priority:
-      // Yellow (Managing) > Blue (Match/Member) > Red (Blocked Genre) > Green (Normal)
-      const gName = button.getAttribute('data-name');
-      const g = GENRE_DATA[gName];
-      const currentCreator = getCachedCreator();
-      
-      const isManaging = gName === STATS.managingGenre;
-      const isMatch = currentCreator && g?.creators?.includes(currentCreator);
-      const isBlocked = g?.blocked;
-      
-      const finalColor = isManaging ? '#ffff00' : (isMatch ? '#2196F3' : (isBlocked ? '#ff4141' : '#00ff41'));
-      const rgbaMap = { '#ffff00': '255, 255, 0', '#2196F3': '33, 150, 243', '#ff4141': '255, 65, 65', '#00ff41': '0, 255, 65' };
-      const shadowRGB = rgbaMap[finalColor] || '0, 255, 65';
-
-      button.style.color = finalColor;
-      button.style.borderColor = finalColor;
-      button.style.boxShadow = `0 0 20px rgba(${shadowRGB}, 0.9)`;
-      
-      button.classList.remove('fr-ncf-flash-blocked');
-      button.removeEventListener('animationend', onAnimationEnd);
-      
-      // Notify sequencer that we are done
+    // Animation is now handled via class applied in updateUI() based on STATS.animatingGenreName
+    // We just need to wait for the animation duration and then clean up.
+    
+    const cleanup = () => {
+      console.log(`[FR-NCF] flashGenreButton: Animation finished for "${genreName}"`);
+      STATS.animatingGenreName = null;
+      updateUI();
       AnimationSequencer.animationComplete();
     };
-    
-    button.addEventListener('animationend', onAnimationEnd);
+
+    // Use a reliable timeout matching the CSS animation duration (1500ms)
+    setTimeout(cleanup, 1500);
   };
 
   /**
@@ -502,35 +486,41 @@
   const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false) => {
     if (!container) return;
     
-    // CRITICAL: Aggressively kill ALL video content in this container immediately and repeatedly
-    // This stops the "audio leak" common in React apps where the video is re-inserted after removal.
+    // CRITICAL: Aggressively kill ALL video/audio content in this container immediately and repeatedly
     const killVideos = (root) => {
-      const videos = root.querySelectorAll('video');
-      if (videos.length > 0) {
-        videos.forEach(v => {
+      const media = root.querySelectorAll('video, audio');
+      if (media.length > 0) {
+        media.forEach(m => {
           try {
-            v.pause();
-            v.muted = true;
-            v.volume = 0;
-            v.src = "";
-            v.removeAttribute("src");
-            v.load(); // Forces the player to stop and clear buffers
-            v.remove();
-          } catch (e) {
-            v.remove();
-          }
+            m.pause(); m.muted = true; m.volume = 0;
+            m.src = ""; m.removeAttribute("src"); m.load();
+            m.remove();
+          } catch (e) { m.remove(); }
         });
-        console.log(`[FR-NCF] Aggressive Video Cleanup: Killed ${videos.length} videos in blocked container.`);
+        console.log(`[FR-NCF] Aggressive Media Cleanup: Killed ${media.length} elements in blocked container.`);
       }
     };
 
     killVideos(container);
 
+    // v0.5.13: MutationObserver fail-safe to keep media dead if React re-inserts them
+    if (!container._ncfObserver) {
+      const observer = new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+          if (mutation.addedNodes.length > 0) {
+            killVideos(container);
+            break;
+          }
+        }
+      });
+      observer.observe(container, { childList: true, subtree: true });
+      container._ncfObserver = observer;
+    }
+
     // If placeholder already exists, just update it if this is a scroll-back
     const existingPlaceholder = container.querySelector('.fr-ncf-placeholder');
     if (existingPlaceholder) {
       if (isScrollBack) {
-        // Add a subtle scroll-back indicator
         const scrollBackIndicator = existingPlaceholder.querySelector('.fr-ncf-scrollback-indicator');
         if (!scrollBackIndicator) {
           const indicator = document.createElement('div');
@@ -543,23 +533,36 @@
       return;
     }
     
+    // Find the genre that is blocking this creator (if any)
+    const blockingGenreName = creator ? Object.keys(GENRE_DATA).find(gName => 
+      GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(creator)
+    ) : null;
+
     const placeholder = document.createElement('div');
     placeholder.className = 'fr-ncf-placeholder';
     Object.assign(placeholder.style, {
       position: 'absolute', top: '0', left: '0', width: '100%', height: '100%',
-      backgroundColor: '#0a0a0a', // Slightly lighter than pure black to distinguish from "dead" screens
-      color: '#e4e6eb',
+      backgroundColor: '#0a0a0a', color: '#e4e6eb',
       display: 'flex', flexDirection: 'column',
-      justifyContent: 'center',
-      alignItems: 'center',
-      zIndex: '100',
-      fontFamily: 'Segoe UI, Helvetica, Arial, sans-serif',
-      textAlign: 'center',
-      padding: '30px',
-      boxSizing: 'border-box',
-      border: '1px solid #333'
+      justifyContent: 'center', alignItems: 'center',
+      zIndex: '100', fontFamily: 'Segoe UI, Helvetica, Arial, sans-serif',
+      textAlign: 'center', padding: '30px', boxSizing: 'border-box', border: '1px solid #333'
     });
     
+    let actionButtonsHtml = `
+      <button class="fr-ncf-unblock-temp" style="background: #1877f2; border: none; color: white; padding: 8px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; margin: 5px;">
+        Unblock Video/Audio
+      </button>
+    `;
+
+    if (blockingGenreName) {
+      actionButtonsHtml += `
+        <button class="fr-ncf-untag-genre" style="background: #444; border: 1px solid #666; color: #eee; padding: 8px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; margin: 5px;">
+          Remove from ${blockingGenreName}
+        </button>
+      `;
+    }
+
     placeholder.innerHTML = `
       <div style="font-size: 64px; margin-bottom: 20px; filter: drop-shadow(0 0 10px rgba(255,65,65,0.3));">🛡️</div>
       <div style="font-size: 24px; font-weight: 800; color: #ff4141; margin-bottom: 15px; letter-spacing: 0.5px;">REEL BLOCKED</div>
@@ -570,23 +573,38 @@
         Creator: <strong style="color: #e4e6eb;">${creator || 'Unknown'}</strong>
       </div>
       <div style="font-size: 13px; line-height: 1.5; color: #8a8d91; max-width: 320px; background: rgba(255,255,255,0.05); padding: 15px; border-radius: 8px;">
-        This content was intercepted at the network level or identified via metadata. 
-        The video has been blocked and removed to preserve your focus and prevent audio leaks.
+        This content was identified as a blocked creator or genre match. 
+        Video and Audio elements have been removed to preserve your focus.
       </div>
-      <button class="fr-ncf-unblock-temp" style="margin-top: 30px; background: #1877f2; border: none; color: white; padding: 8px 20px; border-radius: 6px; cursor: pointer; font-weight: bold;">
-        Unblock & View
-      </button>
-      <div style="margin-top: 15px; font-size: 11px; color: #8a8d91;">(Requires scroll away/back to reload video)</div>
+      <div style="display: flex; flex-wrap: wrap; justify-content: center; margin-top: 25px;">
+        ${actionButtonsHtml}
+      </div>
+      <div style="margin-top: 15px; font-size: 11px; color: #8a8d91;">(Requires scroll away/back to reload content)</div>
     `;
 
-    const unblockBtn = placeholder.querySelector('.fr-ncf-unblock-temp');
-    unblockBtn.onclick = (e) => {
+    placeholder.querySelector('.fr-ncf-unblock-temp').onclick = (e) => {
       e.stopPropagation();
       const id = currentActiveReelId || container.id;
       if (id) SESSION_WHITELISTED_IDS.add(id);
       placeholder.innerHTML = '<div style="color:#00ff41; font-weight:bold;">Whitelisted! Scroll away and back to view.</div>';
       setTimeout(() => placeholder.remove(), 2000);
     };
+
+    if (blockingGenreName) {
+      placeholder.querySelector('.fr-ncf-untag-genre').onclick = (e) => {
+        e.stopPropagation();
+        const index = GENRE_DATA[blockingGenreName].creators.indexOf(creator);
+        if (index > -1) {
+          GENRE_DATA[blockingGenreName].creators.splice(index, 1);
+          saveFilters();
+          const id = currentActiveReelId || container.id;
+          if (id) SESSION_WHITELISTED_IDS.add(id);
+          placeholder.innerHTML = `<div style="color:#00ff41; font-weight:bold;">Removed from ${blockingGenreName}! Scroll away and back.</div>`;
+          setTimeout(() => placeholder.remove(), 2000);
+          updateUI();
+        }
+      };
+    }
 
     container.appendChild(placeholder);
   };
@@ -958,9 +976,12 @@
     if (shouldBlock) {
       const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
       const main = document.querySelector('div[role="main"]');
-      const activeVideo = main?.querySelector('video');
-      const activeReel = activeVideo?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
-      const isSameVideo = activeVideo?.src && (activeVideo.src === STATS.lastSkippedVideoSrc);
+      const activeMedia = Array.from(main?.querySelectorAll('video, audio') || []).find(m => {
+        const rect = m.getBoundingClientRect();
+        return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+      });
+      const activeReel = activeMedia?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+      const isSameVideo = activeMedia?.src && (activeMedia.src === STATS.lastSkippedVideoSrc);
 
       if (hasNotFired && !isSameVideo) {
         console.log(`[FR-NCF] evaluateSkipGate: New content block [${reason}] -> ${currentActiveReelId}`);
@@ -970,7 +991,7 @@
         addToLog(currentCreator || currentActiveReelId, reason, blockMethod);
 
         if (activeReel) showBlockedPlaceholder(activeReel, reason, currentCreator);
-        skipToNextReel(activeVideo, force);
+        skipToNextReel(activeMedia, force);
         
         if (!SETTINGS.hideCounts) {
           STATS.blocked++;
@@ -1003,7 +1024,7 @@
     const observer = new IntersectionObserver((entries) => {
       entries.forEach(entry => {
         if (entry.isIntersecting) {
-          const videoId = entry.target.querySelector('video')?.getAttribute('data-video-id') || 
+          const videoId = entry.target.querySelector('video, audio')?.getAttribute('data-video-id') || 
                           entry.target.getAttribute('data-video-id') ||
                           getReelAuthor(entry.target);
           
@@ -1024,8 +1045,11 @@
               if (isBannedId || isBlockedDirectly || isInBlockedGenre) {
                 const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : 'Genre');
                 const main = document.querySelector('div[role="main"]');
-                const activeVideo = main?.querySelector('video');
-                const activeReel = activeVideo?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+                const activeMedia = Array.from(main?.querySelectorAll('video, audio') || []).find(m => {
+                  const rect = m.getBoundingClientRect();
+                  return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+                });
+                const activeReel = activeMedia?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
                 if (activeReel) {
                   showBlockedPlaceholder(activeReel, reason, currentCreator, true);
                   
@@ -1136,6 +1160,7 @@
     isOptionsOpen: false, // Toggle state for the options HUD
     isMinimized: false, // Toggle state for HUD minimization
     managingGenre: null, // Name of the genre currently being managed
+    animatingGenreName: null, // Track currently animating genre button
     managingMetaTags: false, // Formerly managingPrefixes
     isConsoleOpen: false, // Toggle state for console HUD window (new v0.4.2)
     consoleLogs: [], // Store console logs for display (last 100)
@@ -1393,16 +1418,16 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    * Scrapes the DOM to find the creator name of the currently visible Reel.
    */
   const getCurrentCreatorFromDOM = () => {
-    const videos = Array.from(document.querySelectorAll('div[role="main"] video'));
-    const activeVideo = videos.find(v => {
-      const rect = v.getBoundingClientRect();
+    const media = Array.from(document.querySelectorAll('div[role="main"] video, div[role="main"] audio'));
+    const activeMedia = media.find(m => {
+      const rect = m.getBoundingClientRect();
       return rect.top >= -100 && rect.top < (win.innerHeight / 2);
     });
     
-    if (!activeVideo) return null;
+    if (!activeMedia) return null;
 
     // 4. Parent Context: Use article/container to ensure we stay within the reel scope
-    const activeReel = activeVideo.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+    const activeReel = activeMedia.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
     if (!activeReel) return null;
     
     if (activeReel.innerText.includes('Suggested for you')) return 'Suggested for you';
@@ -2080,19 +2105,56 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       <button id="fr-btn-genre-dense" title="Toggle Density" style="${miniBtnStyle}">${SETTINGS.genreDenseMode ? 'LRG' : 'STD'}</button>
     </div>`;
 
+    const getActiveMedia = () => {
+      return Array.from(document.querySelectorAll('div[role="main"] video, div[role="main"] audio')).find(m => {
+        const rect = m.getBoundingClientRect();
+        return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+      });
+    };
+
+    const getActiveReel = (media) => {
+      const active = media || getActiveMedia();
+      return active?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
+    };
+
     genreKeys.forEach(name => {
       const g = GENRE_DATA[name];
       const isManaging = name === STATS.managingGenre;
+      const isAnimating = name === STATS.animatingGenreName;
       const isMatch = currentCreator && g.creators.includes(currentCreator);
-      const color = isManaging ? '#ffff00' : (isMatch ? '#2196F3' : (g.blocked ? '#ff4141' : '#00ff41'));
-      const glow = isManaging ? 'box-shadow: 0 0 10px rgba(255, 255, 0, 0.4); z-index: 1;' : '';
+      const isBlocked = g.blocked;
       const count = g.creators ? g.creators.length : 0;
 
+      let color = '#00ff41'; // Default green
+      let glow = '';
+      let border = '2px solid';
+
+      if (isManaging) {
+        color = '#ffff00'; // Yellow
+        glow = 'box-shadow: 0 0 10px rgba(255, 255, 0, 0.4);';
+      } else if (isMatch && isBlocked) {
+        color = '#ff4141'; // Red text
+        glow = 'box-shadow: 0 0 15px rgba(33, 150, 243, 0.8);'; // Blue glow
+        border = '2px solid #2196F3'; // Blue border
+      } else if (isMatch) {
+        color = '#2196F3'; // Blue for match
+      } else if (isBlocked) {
+        color = '#ff4141'; // Red for blocked
+      }
+
       const rowStyle = SETTINGS.genreDenseMode ? 'display:flex; align-items:center; margin-top:0;' : 'display:flex; align-items:center; margin-top:2px;';
+      const animClass = isAnimating ? 'fr-ncf-flash-blocked' : '';
+      
       genreHtml += `
         <div style="${rowStyle}">
-          <button class="fr-genre-tag" data-name="${name}" title="Left-click: Tag creator | Right-click: Options" style="${genreBtnBase} ${glow} background:#111; color:${color}; border-color:${color}; flex-grow:1;">+ ${name} (${count})</button>
-          <button class="fr-genre-toggle" data-name="${name}" style="${genreBtnBase} ${isManaging ? 'border-color:#ffff00;' : ''} background:${g.blocked ? '#411' : '#111'}; color:${color}; border-color:${color};">${g.blocked ? 'BLOCKED' : 'BLOCK'}</button>
+          <button class="fr-genre-tag ${animClass}" data-name="${name}" title="Left-click: Tag creator | Right-click: Options" 
+            style="${genreBtnBase} ${isAnimating ? '' : `background:#111; color:${color}; border-color:${color}; ${glow} border:${border};`} flex-grow:1;">
+            + ${name} (${count})
+          </button>
+          <button class="fr-genre-toggle" data-name="${name}" 
+            style="${genreBtnBase} ${isManaging ? 'border-color:#ffff00;' : ''} background:${isBlocked ? '#411' : '#111'}; color:${color}; border-color:${color};">
+            ${isBlocked ? 'BLOCKED' : 'BLOCK'}
+          </button>
         </div>
       `;
     });
@@ -2162,6 +2224,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       obj.__typename === 'FBShortsReel' ||
       obj.__typename === 'ExploreFeedItem' ||
       obj.__typename === 'ReelPlaybackItem' ||
+      obj.__typename === 'Audio' || 
+      obj.__typename === 'FBShortsAudio' || 
+      obj.__typename === 'Music' || 
+      obj.__typename === 'MusicVideo' || 
+      obj.__typename === 'Media' || 
+      obj.__typename === 'MediaNode' || 
+      obj.__typename === 'MediaStream' || 
       obj.video_id !== undefined ||
       obj.video_id_for_unit !== undefined ||
       obj.is_reel === true
@@ -2357,16 +2426,16 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
     
     const main = document.querySelector('div[role="main"]');
-    const video = main?.querySelector('video');
+    const media = main?.querySelector('video, audio');
     
-    // Use video src to detect when a new video has actually loaded
-    if (video && video.src !== STATS.currentVideoSrc) {
+    // Use media src to detect when a new media has actually loaded
+    if (media && media.src !== STATS.currentVideoSrc) {
       // v0.5.1: Do NOT reset STATS.isSkipping here. 
       // Resetting on src change during a "snap-back" causes the bounce loop.
       // Rely on the cooldown in skipToNextReel instead.
       cachedCreator = null; 
 
-      STATS.currentVideoSrc = video.src;
+      STATS.currentVideoSrc = media.src;
       STATS.skipAttemptCount = 0; // Reset attempts when content successfully changes
       STATS.authorRetryCount = 0; // Reset author search retries
       STATS.lastMetaContext = null; // Clear context for new reel
@@ -2383,13 +2452,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     // Find the active reel container again for localized keyword check
-    const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video'))
-    .find(v => {
-      const rect = v.getBoundingClientRect();
+    const activeMedia = Array.from(document.querySelectorAll('div[role="main"] video, div[role="main"] audio'))
+    .find(m => {
+      const rect = m.getBoundingClientRect();
       return rect.top >= -100 && rect.top < (win.innerHeight / 2);
     });
     
-    const activeReel = activeVideo?.closest('div[role="main"] > div > div');
+    const activeReel = activeMedia?.closest('div[role="article"], div[data-testid="reel_container"], div[role="main"] > div > div');
     const currentCreator = getCachedCreator();
     
     if (win.location.href.includes('reel') && currentCreator) {
