@@ -2516,10 +2516,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     
     if (activeReel && effectiveId !== STATS.currentReelId && effectiveId !== 'searching') {
       console.log(`[FR-NCF] Card Transition: ${STATS.currentReelId} -> ${effectiveId}`);
-      
+
       // REELID MODE LOGGING: Record the transition immediately (v0.7.1: use "none" fallback)
       const creatorName = getReelAuthor(activeReel) || (reelId ? SESSION_REEL_REGISTRY.get(reelId)?.name : null) || (effectiveId === 'none' ? 'none' : 'Unknown');
       const logEntry = `[REEL] ${effectiveId} | [BY] ${creatorName}`;
+      console.log(`[FR-NCF] ReelID Debug: activeReel=${!!activeReel}, reelId=${reelId}, effectiveId=${effectiveId}, currentReelId=${STATS.currentReelId}, creatorName=${creatorName}, logEntry=${logEntry}`);
       STATS.reelIdLogs.push(logEntry);
       if (STATS.reelIdLogs.length > 100) STATS.reelIdLogs.shift();
 
