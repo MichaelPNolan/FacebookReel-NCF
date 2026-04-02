@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.7.7
+// @version     0.7.8
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -117,12 +117,6 @@
           const entry = SESSION_REEL_REGISTRY.get(reelId);
           if (creatorName && creatorName !== 'Unknown') {
               entry.name = creatorName;
-
-              // SYNC: Update HUD if this is the active reel
-              if ((reelId === STATS.currentReelId || STATS.currentReelId === 'searching') && creatorName && !['Unknown', 'none', 'Searching...'].includes(creatorName)) {
-                  STATS.activeCreatorName = creatorName;
-                  console.log(`[FR-NCF] Sync: Pushed name to HUD: ${creatorName}`);
-              }
           }
           if (isBlocked) entry.isBlocked = true;
           entry.timestamp = Date.now();
@@ -1120,8 +1114,7 @@
     requests: PERSISTENT_STATS.requests || 0,
     error: '',
     lastBlockedCreator: PERSISTENT_STATS.lastBlockedCreator || 'None',
-    activeCreatorName: '', // Tracks current reel's creator for transition to LAST
-    previousCreatorName: '', // Tracks the creator of the previous reel seen
+    previousReelId: null, // v0.7.9: Tracks the ID of the reel just left to resolve its name in the HUD
     lastSkippedCreator: '', // Prevent skip loops
     skipAttemptCount: 0, // Track consecutive failures to skip same content
     isSkipping: false, // State lock to prevent double-skips
@@ -1163,6 +1156,9 @@
     // v0.5.6: Simplified format: Name (Reason/Genre) - No timestamps
     STATS.log.unshift(`${name} (${reason})`);
     if (STATS.log.length > 5) STATS.log.pop();
+
+    // v0.7.8: Update lastBlockedCreator globally for the HUD LAST: field
+    if (name && !['Unknown', 'none', 'Searching...'].includes(name)) STATS.lastBlockedCreator = name;
     
     // Track blocking method effectiveness
     if (blockMethod === 'network' && reason === 'Network') STATS.blockMethodStats.network++;
@@ -1449,14 +1445,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         if (cleaned) return cleaned;
       }
     }
-
-    // 5. Fallback Logging (v0.7.4): Identify new tag patterns in Group headers
-    const headerArea = node.querySelector('header, [data-testid="reel_header"]') || node;
-    const spans = Array.from(headerArea.querySelectorAll('span')).slice(0, 3);
-    if (spans.length > 0 && SETTINGS.debugMode) {
-      console.log('[FR-NCF] Author not found. Header spans:', spans.map(s => s.innerHTML));
-    }
-
     return null;
   };
 
@@ -2130,7 +2118,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Dynamic Search status for UI
     const searchingHtml = STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>';
     const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>`;
-    const lastPart = SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${STATS.previousCreatorName || 'None'}</span>`;
+    
+    // v0.7.9: Robust LAST display - Look up the previous reel in the registry and wait for a valid name.
+    const prevEntry = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
+    const lastDisplay = (prevEntry && prevEntry.name && !['none', 'Searching...', 'Unknown'].includes(prevEntry.name)) 
+                        ? prevEntry.name : (STATS.lastBlockedCreator || 'None');
+
+    const lastPart = SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${lastDisplay}</span>`;
     const separator = (currPart && lastPart) ? ' | ' : '';
     const diagnosticLine = (currPart || lastPart) ? (currPart + separator + lastPart + '<br>') : '';
 
@@ -2481,26 +2475,23 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const reelId = getReelId(activeReel);
     const media = activeReel?.querySelector('video, audio');
 
-    // --- 0.7.4 Robust Identity Handoff (Simplified) ---
+    // --- 0.7.8 Simplified Identity Tracking ---
     const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
     const effectiveId = urlId || reelId || (activeReel ? 'searching' : 'none');
 
     if (activeReel && effectiveId !== STATS.currentReelId) {
-      // 1. HANDOFF: Copy the name of the reel we are LEAVING to LAST: slot
-      const departingName = STATS.activeCreatorName;
-      if (departingName && !['Searching...', 'none', 'Unknown'].includes(departingName)) {
-        STATS.previousCreatorName = departingName;
+      // --- 0.7.9 Identity Handoff ---
+      // Capture the ID of the reel we are leaving so the HUD can look back at the registry history.
+      if (STATS.currentReelId && !['none', 'searching'].includes(STATS.currentReelId)) {
+          STATS.previousReelId = STATS.currentReelId;
       }
 
-      // 2. STATE SWAP
+      // 1. STATE SWAP
       STATS.currentReelId = effectiveId;
 
-      // 3. PRE-POPULATE: Setup HUD for the new reel
-      const incomingName = getReelAuthor(activeReel) || (urlId ? SESSION_REEL_REGISTRY.get(urlId)?.name : null);
-      STATS.activeCreatorName = incomingName || (effectiveId === 'none' ? 'none' : 'Searching...');
-
-      // 4. LOGGING: Ensure ReelID transitions are recorded
-      const logEntry = `[TRANSITION] ${effectiveId} | Creator: ${STATS.activeCreatorName}`;
+      // 2. LOGGING: Ensure ReelID transitions are recorded
+      const currentName = getReelAuthor(activeReel) || (urlId ? SESSION_REEL_REGISTRY.get(urlId)?.name : (reelId ? SESSION_REEL_REGISTRY.get(reelId)?.name : null)) || 'Searching...';
+      const logEntry = `[TRANSITION] ${effectiveId} | Creator: ${currentName}`;
       STATS.reelIdLogs.push(logEntry);
       if (STATS.reelIdLogs.length > 100) STATS.reelIdLogs.shift();
       console.log(`[FR-NCF] ${logEntry}`);
@@ -2531,17 +2522,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       updateUI();
     }
 
-    const currentCreator = getCachedCreator();
+    const currentCreator = STATS.isSkipping ? null : getCachedCreator();
     
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
       updateReelRegistry(reelId, currentCreator);
-      
-      // Sync activeCreatorName if it was previously "Searching..."
-      if (currentCreator !== 'Unknown' && (STATS.activeCreatorName === 'Searching...' || !STATS.activeCreatorName)) {
-        STATS.activeCreatorName = currentCreator;
-      }
-      
       // NEW v0.6.7: Update the reelId console log if it was previously Unknown
       // This ensures "reelid" mode accurately reflects the identity once detected
       const lastLogIndex = STATS.reelIdLogs.findIndex(l => l.startsWith(`[REEL] ${reelId}`) && (l.includes('[BY] Unknown') || l.includes('[BY] none') || l.includes('[BY] searching')));
