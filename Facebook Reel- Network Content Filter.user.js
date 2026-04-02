@@ -345,7 +345,7 @@
     updateUITimeout = setTimeout(() => {
       pendingUIUpdate = false;
       updateUI();
-    }, 100); // Batch updates within 100ms window
+    }, 50); // Reduced from 100ms to 50ms for more responsive updates
   };
 
   // --- Genre Assignment Flash Effect ---
@@ -514,20 +514,18 @@
   let lastCachedId = null;
   const getCachedCreator = () => {
     const currentId = STATS.currentReelId;
-    
+
     // Invalidate if ID changed or is null
     if (!currentId || lastCachedId !== currentId) {
       cachedCreator = null;
     }
-    
+
     if (!cachedCreator) {
       cachedCreator = getCurrentCreatorFromDOM();
       lastCachedId = currentId;
     }
-    // v0.6.3: Consistently update activeCreatorName tracking for transition to LAST
-    if (cachedCreator && cachedCreator !== 'Unknown') {
-      STATS.activeCreatorName = cachedCreator;
-    }
+    // Note: Do NOT update STATS.activeCreatorName here to avoid conflicts with transition logic
+    // STATS.activeCreatorName is only updated during proper reel transitions in checkAndEnforceSkip()
     return cachedCreator;
   };
 
@@ -1028,7 +1026,7 @@
     const observerOptions = {
       root: null,
       rootMargin: '0px',
-      threshold: 0.6
+      threshold: 0.3 // Lower threshold to catch earlier intersections for lazy-loaded content
     };
 
     const observer = new IntersectionObserver((entries) => {
@@ -1038,37 +1036,39 @@
           
           if (videoId && videoId !== STATS.currentReelId) {
             console.log(`[FR-NCF] Observer Intersection: ${STATS.currentReelId} -> ${videoId}`);
-            STATS.currentReelId = videoId;
+            // Don't update STATS.currentReelId here - let checkAndEnforceSkip handle it
+            // to ensure proper transition logic for activeCreatorName/previousCreatorName
             cachedCreator = null; 
             
             // Try to identify and register creator immediately on intersection
             const name = getReelAuthor(entry.target);
             if (name) updateReelRegistry(videoId, name);
 
-            if (!isScrollingUp && ScrollStateManager.canEvaluateSkip()) {
-              evaluateSkipGate();
-            } else {
-              const currentCreator = getCachedCreator();
-              const isBannedId = BANNED_VIDEO_IDS.has(STATS.currentReelId);
-              const isInBlockedGenre = currentCreator && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
-              const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
-              
-              if (isBannedId || isBlockedDirectly || isInBlockedGenre) {
-                const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : 'Genre');
-                const activeReel = entry.target; 
-                if (activeReel) {
-                  showBlockedPlaceholder(activeReel, reason, currentCreator, true);
-                  
-                  if (reason === 'Genre') {
-                    for (const [genreName, genreData] of Object.entries(GENRE_DATA)) {
-                      if (genreData.blocked && genreData.creators.includes(currentCreator)) {
-                        const genreButton = document.querySelector(`.fr-genre-tag[data-name="${genreName}"]`);
-                        if (genreButton) flashGenreButton(genreButton);
-                        break;
-                      }
+            // Always check for blocked content and evaluate skip gate
+            const currentCreator = getCachedCreator();
+            const isBannedId = BANNED_VIDEO_IDS.has(STATS.currentReelId);
+            const isInBlockedGenre = currentCreator && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentCreator));
+            const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
+
+            if (isBannedId || isBlockedDirectly || isInBlockedGenre) {
+              const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : 'Genre');
+              const activeReel = entry.target;
+              if (activeReel) {
+                showBlockedPlaceholder(activeReel, reason, currentCreator, true);
+
+                if (reason === 'Genre') {
+                  for (const [genreName, genreData] of Object.entries(GENRE_DATA)) {
+                    if (genreData.blocked && genreData.creators.includes(currentCreator)) {
+                      const genreButton = document.querySelector(`.fr-genre-tag[data-name="${genreName}"]`);
+                      if (genreButton) flashGenreButton(genreButton);
+                      break;
                     }
                   }
                 }
+
+                // Evaluate skip gate to ensure blocked content is actually skipped
+                // Use force=true to bypass scroll state checks when we know content is blocked
+                evaluateSkipGate(true);
               }
             }
             debouncedUpdateUI();
@@ -1529,7 +1529,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const genreBtnBase = SETTINGS.genreDenseMode 
       ? 'cursor:pointer; margin:0; padding:1px 4px; font-size:14px; border:2px solid; font-weight:bold;'
       : 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
-    const currentCreator = STATS.isSkipping ? null : getCachedCreator();
+    // Use STATS.activeCreatorName for CURR: field to ensure consistency with tracking
+    const currentCreator = STATS.isSkipping ? null : (STATS.activeCreatorName || getCachedCreator());
 
     let ui = document.getElementById('fr-ncf-overlay');
 
@@ -2536,6 +2537,14 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // 3. Perform the ID Swap
       STATS.currentReelId = effectiveId;
 
+      // Log ReelID change for console HUD synchronization
+      console.log(`[FR-NCF] ReelID Update: ${effectiveId}`);
+
+      // Also trigger immediate console HUD update for synchronization
+      if (STATS.isConsoleOpen) {
+        updateUI();
+      }
+
       // 4. Pre-populate name to avoid HUD flicker or show searching status
       if (creatorName && creatorName !== 'Unknown' && creatorName !== 'none') {
           STATS.activeCreatorName = creatorName;
@@ -2643,29 +2652,52 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const domObserver = new MutationObserver(() => {
     if (mutationThrottle) return;
     mutationThrottle = true;
-    
+
     checkAndEnforceSkip();
     debouncedUpdateUI();
-    
+
     // Throttle callbacks to max 4 per second
     setTimeout(() => { mutationThrottle = false; }, 250);
   });
 
-  // Wait for DOM to be ready, then attach observer to main feed only
-  const attachDOMObserver = () => {
+  // --- Additional MutationObserver for lazy loading detection ---
+  // Observe childList changes to catch dynamically inserted content
+  let lazyLoadThrottle = false;
+  const lazyLoadObserver = new MutationObserver(() => {
+    if (lazyLoadThrottle) return;
+    lazyLoadThrottle = true;
+
+    // Check for newly inserted reel elements and trigger immediate update
+    checkAndEnforceSkip();
+    // Priority update for lazy-loaded content
+    updateUI();
+
+    // Throttle to prevent excessive updates
+    setTimeout(() => { lazyLoadThrottle = false; }, 50);
+  });
+
+  // Wait for DOM to be ready, then attach observers to main feed only
+  const attachObservers = () => {
     const main = document.querySelector('div[role="main"]');
     if (main) {
+      // Main MutationObserver for attribute changes (less frequent)
       domObserver.observe(main, {
         subtree: true,
         childList: false, // Don't monitor structure changes (too noisy)
         attributes: true,
         attributeFilter: ['aria-label', 'alt'] // Only watch relevant attributes
       });
+
+      // Additional MutationObserver for lazy loading detection (childList changes)
+      lazyLoadObserver.observe(main, {
+        childList: true, // Monitor for inserted/removed nodes
+        subtree: true
+      });
     } else {
-      setTimeout(attachDOMObserver, 1000);
+      setTimeout(attachObservers, 1000);
     }
   };
-  attachDOMObserver();
+  attachObservers();
 
   // --- Performance Optimization: Use RequestAnimationFrame instead of setInterval ---
   let lastCheckTime = 0;
