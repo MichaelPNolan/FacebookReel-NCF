@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.8.1
+// @version     0.8.4
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -95,7 +95,7 @@
 
   // Unified registry management (v0.7.4: Merged updateReelRegistry and registerReel)
   const updateReelRegistry = (reelId, creatorName, isBlocked = false) => {
-      if (!reelId) return;
+      if (!reelId || reelId === 'searching' || reelId === 'none') return;
 
       // Prioritize network data if available
       if (CREATOR_DATA_MAP.has(reelId)) {
@@ -129,58 +129,82 @@
           SESSION_REEL_REGISTRY.set(reelId, {
               name: creatorName || 'Unknown',
               isBlocked,
-              timestamp: Date.now()
+              timestamp: Date.now(),
+              statNum: null // Assigned when first logged
           });
           console.log(`[FR-NCF] Registry: Added ${reelId}: ${creatorName || 'Unknown'}`);
       }
   };
 
-  // Compatibility alias for merged functions
-  const registerReel = updateReelRegistry;
-
   // Enhanced logging function with registry association
-  const logReelState = (reelId, creatorName = 'Unknown') => {
-      if (!reelId) return;
+  const logReelState = (reelId, creatorName = 'Unknown', direction = '', status = '') => {
+      if (!reelId || reelId === 'searching' || reelId === 'none') return;
 
       // Ensure registry entry exists before logging
-      if (!SESSION_REEL_REGISTRY.has(reelId)) {
-          registerReel(reelId, creatorName);
+      if (!SESSION_REEL_REGISTRY.has(reelId)) updateReelRegistry(reelId, creatorName);
+      
+      const entry = SESSION_REEL_REGISTRY.get(reelId);
+      const currentName = creatorName || entry.name || 'Unknown';
+
+      // 1. Assign or retrieve persistent session number for this specific Reel
+      if (!entry.statNum) {
+          STATS.statNum++;
+          entry.statNum = STATS.statNum;
       }
+      const assignedNum = entry.statNum;
 
-      const currentName = creatorName || 'Unknown';
-
-      // Check if this ID is already logged in the session list
-      const existingIndex = STATS.reelIdLogs.findIndex(l => l.includes(`ID: ${reelId}`));
-
-      if (existingIndex !== -1) {
-          const existingEntry = STATS.reelIdLogs[existingIndex];
-          // Case 1: Entry is identical (ID + Name) -> Skip duplicate log
-          if (existingEntry.includes(`[BY] ${currentName}`)) return;
-          
-          // Case 2: Update "Searching/Unknown" with a valid name
-          if (currentName !== 'Unknown' && currentName !== 'Searching...' && 
-              (existingEntry.includes('Unknown') || existingEntry.includes('Searching...'))) {
-              const parts = existingEntry.split('|');
-              STATS.reelIdLogs[existingIndex] = `${parts[0]}| ${parts[1]}| [BY] ${currentName}`;
-              console.log(`[FR-NCF] Log updated: ${STATS.reelIdLogs[existingIndex]}`);
+      // 2. Prevent Spam: Check the very last log entry
+      const lastLog = STATS.reelIdLogs[STATS.reelIdLogs.length - 1];
+      const isSameReelAsLastLog = lastLog && lastLog.includes(`ID: ${reelId}`);
+      
+      // v0.8.4 Update: Handle status flags (like AUTOSKIP) for the current log entry
+      if (status === 'AUTOSKIP' && isSameReelAsLastLog) {
+          let updatedLog = lastLog;
+          if (!updatedLog.includes('[AUTOSKIP]')) {
+              if (!updatedLog.includes('[BLOCKED]')) {
+                  const insertPos = updatedLog.indexOf('] ') + 2;
+                  updatedLog = updatedLog.slice(0, insertPos) + '[BLOCKED] [AUTOSKIP] ' + updatedLog.slice(insertPos);
+              } else {
+                  updatedLog = updatedLog.replace('[BLOCKED]', '[BLOCKED] [AUTOSKIP]');
+              }
+              STATS.reelIdLogs[STATS.reelIdLogs.length - 1] = updatedLog;
+              console.log(`[FR-NCF] Log Updated: ${STATS.reelIdLogs[STATS.reelIdLogs.length - 1]}`);
               updateUI();
           }
           return;
       }
 
-      // Prevent spamming logs for "searching" or "none" states
-      if (reelId === 'searching' || reelId === 'none') return;
+      // If this is a heartbeat/identity update and we're already logging this reel, just update the name
+      if (!direction && !status && isSameReelAsLastLog) {
+          if (currentName !== 'Unknown' && (lastLog.includes('Unknown') || lastLog.includes('Searching...'))) {
+              STATS.reelIdLogs[STATS.reelIdLogs.length - 1] = `[#${assignedNum}] ID: ${reelId} | [BY] ${currentName}`;
+              updateUI();
+          }
+          return;
+      }
 
-      // New reel encounter
-      STATS.statNum++;
-      const logEntry = `[#${STATS.statNum}] ID: ${reelId} | [BY] ${currentName}`;
+      // 3. Navigation Logging: Only log if direction is provided AND it's different from the last event
+      if (direction || status) {
+          if (isSameReelAsLastLog && lastLog.includes(direction)) return;
 
-      if (STATS.reelIdLogs.length > 100) STATS.reelIdLogs.shift();
-      STATS.reelIdLogs.push(logEntry);
-      console.log(`[FR-NCF] Reel ID logged: ${logEntry}`);
+          const dirTag = direction ? `${direction} ` : '';
+          
+          // v0.8.4 Fix: More inclusive block detection for logging
+          const isInBlockedGenre = entry.name && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(entry.name));
+          const isBlocked = BANNED_VIDEO_IDS.has(reelId) || 
+                            entry.isBlocked || 
+                            (SESSION_WHITELISTED_IDS.has(reelId) === false && (BLOCKED_CREATORS.has(entry.name) || isInBlockedGenre));
+          
+          let statusTag = isBlocked ? '[BLOCKED] ' : '';
+          if (status === 'AUTOSKIP') statusTag = '[BLOCKED] [AUTOSKIP] ';
+          
+          const logEntry = `[#${assignedNum}] ${dirTag}${statusTag}ID: ${reelId} | [BY] ${currentName}`;
 
-      // Update HUD with latest entry
-      updateUI();
+          if (STATS.reelIdLogs.length > 200) STATS.reelIdLogs.shift();
+          STATS.reelIdLogs.push(logEntry);
+          console.log(`[FR-NCF] Reel Navigation: ${logEntry}`);
+          updateUI();
+      }
   };
 
   // --- Refactored State Management ---
@@ -594,6 +618,11 @@
     };
 
     killVideos(container);
+
+    // v0.8.4: Persistent Identity Handle
+    // Ensure the container "remembers" its identity even after video elements are removed.
+    const id = STATS.currentReelId || container.id;
+    if (id && /^\d+$/.test(id)) container.setAttribute('data-ncf-id', id);
 
     // v0.5.13: MutationObserver fail-safe to keep media dead if React re-inserts them
     if (!container._ncfObserver) {
@@ -1174,8 +1203,9 @@
   };
 
   const addToLog = (name, reason, blockMethod = 'unknown') => {
-    // v0.5.6: Simplified format: Name (Reason/Genre) - No timestamps
-    STATS.log.unshift(`${name} (${reason})`);
+    // v0.8.4: Explicit blocking messages for HUD activity log
+    const logMsg = `BLOCKED: ${name} (${reason})`;
+    STATS.log.unshift(logMsg);
     if (STATS.log.length > 5) STATS.log.pop();
 
     // v0.7.8: Update lastBlockedCreator globally for the HUD LAST: field
@@ -1407,8 +1437,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const globalId = getFBReelId();
     
     // v0.6.7: Comprehensive identity extraction (URL + Attributes)
-    // 1. Try common data attributes and numeric element ID
-    let id = node.getAttribute('data-video-id') || 
+    // 1. Try internal persistent tag (v0.8.4) then common attributes
+    let id = node.getAttribute('data-ncf-id') ||
+             node.getAttribute('data-video-id') || 
              node.getAttribute('data-id') || 
              node.dataset?.videoid ||
              (node.id && /^\d+$/.test(node.id) ? node.id : null);
@@ -1536,8 +1567,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const genreBtnBase = SETTINGS.genreDenseMode 
       ? 'cursor:pointer; margin:0; padding:1px 4px; font-size:14px; border:2px solid; font-weight:bold;'
       : 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
-    // Use STATS.activeCreatorName for CURR: field to ensure consistency with tracking
-    const currentCreator = STATS.isSkipping ? null : (STATS.activeCreatorName || getCachedCreator());
+
+    // v0.8.4 Fix: Prioritize Registry for CURR display to avoid blindness on blocked reels
+    const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
+    const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
 
     let ui = document.getElementById('fr-ncf-overlay');
 
@@ -2515,32 +2548,55 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    * Logic to check the current Reel and skip if necessary
    */
   const checkAndEnforceSkip = () => {
-    // CRITICAL GATE: Don't enforce skip while user is scrolling
-    if (!ScrollStateManager.canEvaluateSkip()) {
-      return;
-    }
-    
     const activeReel = getActiveReel();
     const reelId = getReelId(activeReel);
     const media = activeReel?.querySelector('video, audio');
 
     // --- 0.7.8 Simplified Identity Tracking ---
     const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
-    const effectiveId = urlId || reelId || (activeReel ? 'searching' : 'none');
+    const physicalId = (reelId && reelId !== 'searching') ? reelId : null;
+    
+    // v0.8.4 FIX: Prioritize physical presence (reelId) then URL to solve identity blindness
+    const effectiveId = physicalId || (urlId || (activeReel ? 'searching' : 'none'));
 
-    if (activeReel && effectiveId !== STATS.currentReelId) {
+    if (activeReel && effectiveId !== 'none' && effectiveId !== STATS.currentReelId) {
       // --- 0.7.9 Identity Handoff ---
       // Capture the ID of the reel we are leaving so the HUD can look back at the registry history.
       if (STATS.currentReelId && !['none', 'searching'].includes(STATS.currentReelId)) {
-          STATS.previousReelId = STATS.currentReelId;
       }
+
+      const departingId = STATS.currentReelId; // Capture exactly where we are leaving from
+      STATS.previousReelId = departingId;
 
       // 1. STATE SWAP
       STATS.currentReelId = effectiveId;
+      
+      // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
+      const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
+      let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown') 
+          ? registryEntry.name 
+          : (CREATOR_DATA_MAP.get(effectiveId) || (urlId ? CREATOR_DATA_MAP.get(urlId) : null) || 'Searching...');
+      
+      // Only trust the DOM for the name if the physical card ID matches our effective identity
+      if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId) {
+          currentName = getReelAuthor(activeReel) || 'Searching...';
+      }
 
-      // 2. LOGGING: Ensure ReelID transitions are recorded
-      const currentName = getReelAuthor(activeReel) || (urlId ? SESSION_REEL_REGISTRY.get(urlId)?.name : (reelId ? SESSION_REEL_REGISTRY.get(reelId)?.name : null)) || 'Searching...';
-      logReelState(effectiveId, currentName);
+      updateReelRegistry(effectiveId, currentName);
+
+      // 2. LOGGING: Sequence-Based Direction Detection
+      const oldEntry = SESSION_REEL_REGISTRY.get(departingId);
+      const newEntry = SESSION_REEL_REGISTRY.get(effectiveId);
+      
+      let direction = '[NEXT]';
+      if (oldEntry?.statNum && newEntry?.statNum) {
+          // Compare session numbers to determine direction regardless of scroll event timing
+          if (newEntry.statNum < oldEntry.statNum) direction = '[BACK]';
+      } else if (isScrollingUp) {
+          direction = '[BACK]';
+      }
+
+      logReelState(effectiveId, currentName, direction);
       
       // Force immediate cache invalidation and reset for new card
       cachedCreator = null; 
@@ -2572,6 +2628,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       updateReelRegistry(reelId, currentCreator);
       // Update logs if the name was previously unknown
       logReelState(reelId, currentCreator);
+    }
+
+    // --- PHASE 3: SKIP ENFORCEMENT (Gated) ---
+    // CRITICAL GATE: Don't enforce skip while user is scrolling
+    if (!ScrollStateManager.canEvaluateSkip()) {
+      return;
     }
 
     if (win.location.href.includes('reel') && currentCreator) {
@@ -2611,6 +2673,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (shouldBlock && (currentCreator || isBannedId)) {
         console.log(`[FR-NCF] checkAndEnforceSkip: Authoritative skip [${reason}]`);
         addToLog(currentCreator || 'Unknown', reason, 'dom');
+        logReelState(reelId, currentCreator, null, 'AUTOSKIP'); // Mark the existing log entry for this reel as autoskipped
         
         if (!SETTINGS.hideCounts) {
           STATS.blocked++;
