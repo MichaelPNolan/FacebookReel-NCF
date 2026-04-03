@@ -1,7 +1,7 @@
 # Project: Facebook Reel - Network Content Filter
-## Project Status (as of April 2, 2026)
+## Project Status (as of April 3, 2026)
 
-### Current Version: v0.7.1
+### Current Version: v0.8.1
 - Network-level filtering of Facebook Reels via GraphQL interception
 - Advanced creator filtering with block/allow lists
 - Metadata pattern detection for automated content identification
@@ -10,6 +10,12 @@
 - Comprehensive HUD with real-time statistics
 - Performance optimizations including debounced updates and caching
 - Optional analytics and debug modes
+
+### Recent Improvements (v0.8.x series):
+- **Robust Identity Extraction**: Integrated multi-method ID extraction using URL, Meta (og:url), and DOM Link scraping.
+- **Session Logging System**: Introduced `statNum` for sequential reel tracking and a duplicate-guarded console logging mode.
+- **Registry Synchronization**: Improved real-time updates for creator identity as DOM elements hydrate.
+- **Bug Fixes**: Resolved NaN counter errors and identity "searching" stalls in the main logic loop.
 
 ### Recent Improvements (v0.7.x series):
 - Enhanced scroll-back detection to prevent race conditions
@@ -71,6 +77,23 @@ This script is to help people fight against doomscrolling misinformation, distra
 - **Accessibility Font Mode**: Integrated a UI switcher that enlarges button text while removing vertical padding, maintaining the same container footprint while increasing readability.
 - **Metadata Visibility**: Discovered descriptive text and metadata are now displayed in a small white-text area within the HUD for user awareness (v0.3.4).
 - **Metadata Persistence**: The HUD now maintains the last found metadata/descriptive text for the active reel, displaying "Searching..." or "None yet" when metadata is pending (v0.3.6).
+
+---
+
+## Recent Changes - Gemini-Assisted Identity & Logging (Session: 2026-04-03)
+
+### 🆔 Advanced Reel Identity (v0.8.0)
+- **Multi-Method Extraction**: Integrated `getFBReelId` which cross-references URL pathnames, Open Graph metadata, and focused DOM links.
+- **Identity Fallback Chain**: The primary `getReelId` function now prioritizes global identity detection, drastically reducing "Searching..." and "Unknown" states.
+
+### 📊 Enhanced Session Logging
+- **Reel Counter**: Introduced `statNum` to provide a clear, numbered sequence for reels encountered during a session.
+- **Duplicate Guard**: Implemented an intelligent log manager that prevents redundant entries while allowing "Unknown" logs to be updated once a creator's name is discovered.
+- **Session Registry Integration**: Unified all logging with the `SESSION_REEL_REGISTRY` to ensure the HUD, Registry, and Console logs are perfectly synchronized.
+
+### 🛠️ Critical Fixes
+- **Counter Fix**: Corrected property naming mismatches in the `STATS` object that caused `[#NaN]` log entries.
+- **Stall Prevention**: Fixed a state-lock condition where reels stuck in a "searching" state would stop logging updates once identified.
 
 ---
 

@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.7.8
+// @version     0.8.1
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -147,16 +147,36 @@
           registerReel(reelId, creatorName);
       }
 
-      // Generate consistent log entry
-      const logEntry = `[REEL] ${reelId} | [BY] ${creatorName}`;
+      const currentName = creatorName || 'Unknown';
 
-      // Maintain log size constraint
-      if (STATS.reelIdLogs.length > 200) {
-          STATS.reelIdLogs.shift();
+      // Check if this ID is already logged in the session list
+      const existingIndex = STATS.reelIdLogs.findIndex(l => l.includes(`ID: ${reelId}`));
+
+      if (existingIndex !== -1) {
+          const existingEntry = STATS.reelIdLogs[existingIndex];
+          // Case 1: Entry is identical (ID + Name) -> Skip duplicate log
+          if (existingEntry.includes(`[BY] ${currentName}`)) return;
+          
+          // Case 2: Update "Searching/Unknown" with a valid name
+          if (currentName !== 'Unknown' && currentName !== 'Searching...' && 
+              (existingEntry.includes('Unknown') || existingEntry.includes('Searching...'))) {
+              const parts = existingEntry.split('|');
+              STATS.reelIdLogs[existingIndex] = `${parts[0]}| ${parts[1]}| [BY] ${currentName}`;
+              console.log(`[FR-NCF] Log updated: ${STATS.reelIdLogs[existingIndex]}`);
+              updateUI();
+          }
+          return;
       }
-      STATS.reelIdLogs.push(logEntry);
 
-      // Console logging with debug indicator
+      // Prevent spamming logs for "searching" or "none" states
+      if (reelId === 'searching' || reelId === 'none') return;
+
+      // New reel encounter
+      STATS.statNum++;
+      const logEntry = `[#${STATS.statNum}] ID: ${reelId} | [BY] ${currentName}`;
+
+      if (STATS.reelIdLogs.length > 100) STATS.reelIdLogs.shift();
+      STATS.reelIdLogs.push(logEntry);
       console.log(`[FR-NCF] Reel ID logged: ${logEntry}`);
 
       // Update HUD with latest entry
@@ -1119,6 +1139,7 @@
     skipAttemptCount: 0, // Track consecutive failures to skip same content
     isSkipping: false, // State lock to prevent double-skips
     authorRetryCount: 0, // Track retries for unidentified creators
+    statNum: 0, // Session reel counter
     lastSkippedVideoSrc: '', // Prevent loop on same media element
     lastSkipTime: 0, // Track when we last attempted a skip
     lastMetaContext: null, // Tracks discovered metadata summary
@@ -1353,10 +1374,38 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   };
 
   /**
+   * Alternate Method for acquiring Reel ID (v0.8.0 testing)
+   * Uses URL, Meta tags, and DOM Fallbacks.
+   */
+  const getFBReelId = () => {
+    const urlPattern = /\/(?:reel|reels)\/(\d+)/;
+
+    // Method 1: Direct URL check
+    const urlMatch = win.location.pathname.match(urlPattern);
+    if (urlMatch?.[1]) return urlMatch[1];
+
+    // Method 2: Open Graph Metadata (FB's internal source of truth)
+    const metaOgUrl = document.querySelector('meta[property="og:url"]')?.content;
+    const metaMatch = metaOgUrl?.match(urlPattern);
+    if (metaMatch?.[1]) return metaMatch[1];
+
+    // Method 3: Focused Link Scraper
+    const focusedLink = document.querySelector('a[href*="/reel/"]');
+    const linkMatch = focusedLink?.href.match(urlPattern);
+    if (linkMatch?.[1]) return linkMatch[1];
+
+    return null;
+  };
+
+  /**
    * Robustly extracts a unique ID for a reel card.
    */
   const getReelId = (node) => {
     if (!node) return null;
+    
+    // Testing v0.8.0: Check global identity first
+    const globalId = getFBReelId();
+    
     // v0.6.7: Comprehensive identity extraction (URL + Attributes)
     // 1. Try common data attributes and numeric element ID
     let id = node.getAttribute('data-video-id') || 
@@ -1380,7 +1429,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     if (id && !/^\d+$/.test(id)) id = null;
-    return id || null;
+    return id || globalId || null;
   };
 
   /**
@@ -2491,11 +2540,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       // 2. LOGGING: Ensure ReelID transitions are recorded
       const currentName = getReelAuthor(activeReel) || (urlId ? SESSION_REEL_REGISTRY.get(urlId)?.name : (reelId ? SESSION_REEL_REGISTRY.get(reelId)?.name : null)) || 'Searching...';
-      const logEntry = `[TRANSITION] ${effectiveId} | Creator: ${currentName}`;
-      STATS.reelIdLogs.push(logEntry);
-      if (STATS.reelIdLogs.length > 100) STATS.reelIdLogs.shift();
-      console.log(`[FR-NCF] ${logEntry}`);
-
+      logReelState(effectiveId, currentName);
+      
       // Force immediate cache invalidation and reset for new card
       cachedCreator = null; 
       STATS.authorRetryCount = 0;
@@ -2513,12 +2559,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // React Sync: Force follow-up scans to catch delayed DOM updates
       setTimeout(() => { cachedCreator = null; updateUI(); }, 300);
       setTimeout(() => { cachedCreator = null; updateUI(); }, 800);
-    }
-
-    // Backup Detection: Source change (handles same ID but different content if FB reuses nodes)
-    if (media && media.src && media.src !== STATS.currentVideoSrc) {
+    } else if (media && media.src && media.src !== STATS.currentVideoSrc) {
+      // Backup Detection: Source change (handles same ID but different content if FB reuses nodes)
       STATS.currentVideoSrc = media.src;
-      cachedCreator = null;
       updateUI();
     }
 
@@ -2527,12 +2570,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
       updateReelRegistry(reelId, currentCreator);
-      // NEW v0.6.7: Update the reelId console log if it was previously Unknown
-      // This ensures "reelid" mode accurately reflects the identity once detected
-      const lastLogIndex = STATS.reelIdLogs.findIndex(l => l.startsWith(`[REEL] ${reelId}`) && (l.includes('[BY] Unknown') || l.includes('[BY] none') || l.includes('[BY] searching')));
-      if (lastLogIndex !== -1 && currentCreator !== 'Unknown') {
-        STATS.reelIdLogs[lastLogIndex] = `[REEL] ${reelId} | [BY] ${currentCreator}`;
-      }
+      // Update logs if the name was previously unknown
+      logReelState(reelId, currentCreator);
     }
 
     if (win.location.href.includes('reel') && currentCreator) {

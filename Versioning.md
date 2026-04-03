@@ -1,7 +1,7 @@
 # Versioning Policy
-## Current Status (as of April 2, 2026)
+## Current Status (as of April 3, 2026)
 
-### Latest Release: v0.7.1
+### Latest Release: v0.8.1
 - **Release Date**: April 2, 2026
 - **Network-Level Filtering**: Core functionality intercepting GraphQL requests
 - **Enhanced Creator Filtering**: Block/allow lists with persistent storage
@@ -14,6 +14,13 @@
 - **Debug & Analytics Modes**: Optional tools for power users (disabled by default)
 
 ### Version History
+
+#### v0.8.0 (April 3, 2026)
+- Implemented Multi-Method Reel ID extraction (URL, Meta, DOM fallbacks)
+- Introduced session-based reel counter (`statNum`) for debug console
+- Improved logging reliability with duplicate guards and identity transition updates
+- Fixed NaN counter issues and identity stalls
+- Synchronized `SESSION_REEL_REGISTRY` with real-time UI discovery
 
 #### v0.7.1 (April 2, 2026)
 - Enhanced scroll-back detection with improved state management
