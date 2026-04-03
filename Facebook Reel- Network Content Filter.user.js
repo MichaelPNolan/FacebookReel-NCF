@@ -646,6 +646,15 @@
     // Ensure identity is persistent on the container even if React tries to re-render interior nodes
     if (currentId) container.setAttribute('data-video-id', currentId);
 
+    // v0.8.13 Advice: Enhanced placeholder with recovery data
+    const recoveryData = {
+      id: currentId,
+      creator: creator || 'Unknown',
+      reason: reason,
+      timestamp: Date.now(),
+      statNum: SESSION_REEL_REGISTRY.get(currentId)?.statNum
+    };
+
     // v0.5.13: MutationObserver fail-safe to keep media dead if React re-inserts them
     if (!container._ncfObserver) {
       const observer = new MutationObserver((mutations) => {
@@ -686,7 +695,8 @@
     if (currentId) { 
         placeholder.setAttribute('data-video-id', currentId); 
         placeholder.setAttribute('data-ncf-id', currentId);
-        placeholder.setAttribute('aria-label', `Blocked Reel by ${creator || 'Unknown'}`); 
+        placeholder.setAttribute('aria-label', `Reel by ${creator || 'Unknown'}`); 
+        placeholder.setAttribute('data-recovery-data', JSON.stringify(recoveryData));
     }
 
     Object.assign(placeholder.style, {
@@ -1467,49 +1477,46 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const getReelId = (node) => {
     if (!node) return null;
     
-    // Testing v0.8.0: Check global identity first
-    const globalId = getFBReelId();
-    
+    const candidates = [];
+
     // v0.8.13 Serious Refactor: Highest priority for persistent identity handles
     const persistentId = node.getAttribute('data-ncf-id') || node.getAttribute('data-video-id');
-    if (persistentId && /^\d+$/.test(persistentId)) return persistentId;
-    
+    if (persistentId && /^\d+$/.test(persistentId)) {
+        candidates.push({ id: persistentId, confidence: 1.0 });
+    }
+
     // Check for our own placeholders or unblock buttons
     const internalRef = node.querySelector('[data-ncf-id], .fr-ncf-placeholder, .fr-ncf-unblock-temp');
-    let foundId = internalRef?.getAttribute('data-ncf-id') || internalRef?.getAttribute('data-video-id') || internalRef?.getAttribute('data-id');
-    
-    if (foundId && /^\d+$/.test(foundId)) {
-      node.setAttribute('data-ncf-id', foundId); // Stamp the container immediately
-      return foundId;
+    const internalId = internalRef?.getAttribute('data-ncf-id') || internalRef?.getAttribute('data-video-id') || internalRef?.getAttribute('data-id');
+    if (internalId && /^\d+$/.test(internalId)) {
+        candidates.push({ id: internalId, confidence: 0.95 });
     }
 
-    // v0.6.7: Comprehensive identity extraction (URL + Attributes)
-    let id = node.getAttribute('data-id') || 
-             node.dataset?.videoid ||
-             (node.id && /^\d+$/.test(node.id) ? node.id : null);
-             
-    // 2. Try URL patterns in links (highly reliable for Reels)
-    if (!id || !/^\d+$/.test(id)) {
-      const reelLink = node.querySelector('a[href*="/reels/"]');
-      if (reelLink) {
-        const href = reelLink.getAttribute('href');
-        const match = href.match(/\/reels\/(\d+)/);
-        if (match) id = match[1];
-      }
+    // Facebook standard attributes
+    const fbId = node.getAttribute('data-id') || node.dataset?.videoid || (node.id && /^\d+$/.test(node.id) ? node.id : null);
+    if (fbId && /^\d+$/.test(fbId)) {
+        candidates.push({ id: fbId, confidence: 0.9 });
     }
 
-    // 3. Fallback to child media attributes
-    if (!id || !/^\d+$/.test(id)) {
-      id = node.querySelector('video, audio')?.getAttribute('data-video-id');
+    // URL pattern in child links
+    const reelLink = node.querySelector('a[href*="/reels/"]');
+    const linkMatch = reelLink?.getAttribute('href')?.match(/\/reels\/(\d+)/);
+    if (linkMatch) {
+        candidates.push({ id: linkMatch[1], confidence: 0.85 });
     }
 
-    if (id && /^\d+$/.test(id)) {
-        node.setAttribute('data-ncf-id', id); // Defensive stamping
-        return id;
+    // Return highest confidence result
+    if (candidates.length > 0) {
+        const best = candidates.reduce((a, b) => a.confidence > b.confidence ? a : b);
+        node.setAttribute('data-ncf-id', best.id); // Re-stamp for future rounds
+        return best.id;
     }
-    
-    id = null;
-    return id || globalId || (node ? (node.id && /^\d+$/.test(node.id) ? node.id : null) : null);
+
+    // Global Fallbacks
+    const globalId = getFBReelId();
+    if (globalId) return globalId;
+
+    return null;
   };
 
   /**
@@ -1545,6 +1552,23 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    */
   const getReelAuthor = (node) => {
     if (!node) return null;
+
+    // v0.8.13: Check container stamp for preserved identity first
+    const stampedLabel = node.getAttribute('data-ncf-label');
+    if (stampedLabel) return stampedLabel.replace(/^(Reel|Video) by\s+/i, '').split('•')[0].trim();
+
+    // v0.8.13 Advice: Check heading elements
+    const heading = node.querySelector('h1, h2, h3, [role="heading"]');
+    if (heading?.textContent && heading.textContent.length > 2 && heading.textContent.length < 50) {
+        return heading.textContent.trim();
+    }
+
+    // v0.8.13 Advice: Fallback to Instagram-style link extraction
+    const instaLink = node.querySelector('a[href*="instagram.com/"]');
+    if (instaLink) {
+        const username = instaLink.getAttribute('href').match(/instagram\.com\/([^\/\?]+)/)?.[1];
+        if (username) return username;
+    }
 
     // 1. ARIA Check: "Reel by [Name]" or "Video by [Name]"
     const ariaEl = node.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"]');
@@ -2657,7 +2681,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       
       // v0.8.12: Proactive Container Stamping
       // Stamp the container IMMEDIATELY so it survives any future killVideos calls
-      if (activeReel && effectiveId && /^\d+$/.test(effectiveId)) { activeReel.setAttribute('data-ncf-id', effectiveId); activeReel.setAttribute('data-video-id', effectiveId); }
+      if (activeReel && effectiveId && /^\d+$/.test(effectiveId)) activeReel.setAttribute('data-ncf-id', effectiveId);
       
       // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
       const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
