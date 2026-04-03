@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.8.4
+// @version     0.8.13
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -137,7 +137,7 @@
   };
 
   // Enhanced logging function with registry association
-  const logReelState = (reelId, creatorName = 'Unknown', direction = '', status = '') => {
+  const logReelState = (reelId, creatorName = 'Unknown', direction = null, status = '') => {
       if (!reelId || reelId === 'searching' || reelId === 'none') return;
 
       // Ensure registry entry exists before logging
@@ -155,20 +155,26 @@
 
       // 2. Prevent Spam: Check the very last log entry
       const lastLog = STATS.reelIdLogs[STATS.reelIdLogs.length - 1];
-      const isSameReelAsLastLog = lastLog && lastLog.includes(`ID: ${reelId}`);
-      
-      // v0.8.4 Update: Handle status flags (like AUTOSKIP) for the current log entry
-      if (status === 'AUTOSKIP' && isSameReelAsLastLog) {
+      const isSameReelAsLastLog = lastLog && lastLog.includes(`ID: ${reelId}`) && !lastLog.includes('[AUTOSKIP]');
+
+      // v0.8.7: Reliable status updates (AUTOSKIP) for high-speed transitions
+      if (status && isSameReelAsLastLog) {
           let updatedLog = lastLog;
-          if (!updatedLog.includes('[AUTOSKIP]')) {
-              if (!updatedLog.includes('[BLOCKED]')) {
-                  const insertPos = updatedLog.indexOf('] ') + 2;
-                  updatedLog = updatedLog.slice(0, insertPos) + '[BLOCKED] [AUTOSKIP] ' + updatedLog.slice(insertPos);
-              } else {
-                  updatedLog = updatedLog.replace('[BLOCKED]', '[BLOCKED] [AUTOSKIP]');
+          const statusTag = `[${status}]`;
+
+          if (!updatedLog.includes(statusTag)) {
+              const insertPos = updatedLog.indexOf('] ') + 2;
+              let addition = statusTag + ' ';
+              
+              if (status === 'AUTOSKIP' && !updatedLog.includes('[BLOCKED]')) {
+                  addition = '[BLOCKED] ' + addition;
               }
+              
+              updatedLog = updatedLog.slice(0, insertPos) + addition + updatedLog.slice(insertPos);
               STATS.reelIdLogs[STATS.reelIdLogs.length - 1] = updatedLog;
-              console.log(`[FR-NCF] Log Updated: ${STATS.reelIdLogs[STATS.reelIdLogs.length - 1]}`);
+              
+              // REINSTATED: Clear console feedback for skip events
+              console.log(`[FR-NCF] Skip Event: ${updatedLog}`);
               updateUI();
           }
           return;
@@ -307,6 +313,7 @@
     hideLast: false, 
     genreSortMode: 0, 
     genreDenseMode: false,
+    dontKillMedia: false, // v0.8.8: Debug toggle to prevent DOM stripping
     debugMode: false,  // NEW: 0.4.2 - Debug mode for Metadata pattern discovery
     analyticsEnabled: false  // NEW: 0.4.2 - Toggle auto-save of blocking analytics (off by default)
   });
@@ -518,11 +525,11 @@
     // Invalidate if ID changed or is null
     if (!currentId || lastCachedId !== currentId) {
       cachedCreator = null;
+      lastCachedId = currentId;
     }
 
     if (!cachedCreator) {
       cachedCreator = getCurrentCreatorFromDOM();
-      lastCachedId = currentId;
     }
     // Note: Do NOT update STATS.activeCreatorName here to avoid conflicts with transition logic
     // STATS.activeCreatorName is only updated during proper reel transitions in checkAndEnforceSkip()
@@ -602,34 +609,49 @@
   const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false) => {
     if (!container) return;
     
-    // CRITICAL: Aggressively kill ALL video/audio content in this container immediately and repeatedly
-    const killVideos = (root) => {
-      const media = root.querySelectorAll('video, audio');
-      if (media.length > 0) {
-        media.forEach(m => {
-          try {
-            m.pause(); m.muted = true; m.volume = 0;
-            m.src = ""; m.removeAttribute("src"); m.load();
-            m.remove();
-          } catch (e) { m.remove(); }
+    // v0.8.13 Serious Refactor: Preserve Identity before destruction
+    const currentId = getReelId(container) || STATS.currentReelId;
+    
+    if (currentId && /^\d+$/.test(currentId)) {
+        container.setAttribute('data-ncf-id', currentId);
+        const media = container.querySelector('video, audio');
+        if (media && media.hasAttribute('aria-label')) {
+            container.setAttribute('data-ncf-label', media.getAttribute('aria-label'));
+        }
+    }
+
+    // v0.8.8 Toggle: Skip destruction if debugging
+    if (SETTINGS.dontKillMedia) return;
+
+    // v0.8.13: Improved suppressive action - Surgical Media Cleanup
+    const killMediaSurgically = (root) => {
+        const mediaElements = root.querySelectorAll('video, audio');
+        mediaElements.forEach(m => {
+            // Capture ID one last time before death to ensure persistence
+            const mId = m.getAttribute('data-video-id');
+            if (mId && /^\d+$/.test(mId)) container.setAttribute('data-ncf-id', mId);
+            
+            try {
+                m.pause();
+                m.src = ""; 
+                m.load();
+                m.remove();
+            } catch (e) { m.remove(); }
         });
-        console.log(`[FR-NCF] Aggressive Media Cleanup: Killed ${media.length} elements in blocked container.`);
-      }
+        if (mediaElements.length > 0) console.log(`[FR-NCF] Surgical Media Cleanup: Suppressed ${mediaElements.length} elements.`);
     };
 
-    killVideos(container);
+    killMediaSurgically(container);
 
-    // v0.8.4: Persistent Identity Handle
-    // Ensure the container "remembers" its identity even after video elements are removed.
-    const id = STATS.currentReelId || container.id;
-    if (id && /^\d+$/.test(id)) container.setAttribute('data-ncf-id', id);
+    // Ensure identity is persistent on the container even if React tries to re-render interior nodes
+    if (currentId) container.setAttribute('data-video-id', currentId);
 
     // v0.5.13: MutationObserver fail-safe to keep media dead if React re-inserts them
     if (!container._ncfObserver) {
       const observer = new MutationObserver((mutations) => {
         for (const mutation of mutations) {
           if (mutation.addedNodes.length > 0) {
-            killVideos(container);
+            killMediaSurgically(container);
             break;
           }
         }
@@ -661,6 +683,12 @@
 
     const placeholder = document.createElement('div');
     placeholder.className = 'fr-ncf-placeholder';
+    if (currentId) { 
+        placeholder.setAttribute('data-video-id', currentId); 
+        placeholder.setAttribute('data-ncf-id', currentId);
+        placeholder.setAttribute('aria-label', `Blocked Reel by ${creator || 'Unknown'}`); 
+    }
+
     Object.assign(placeholder.style, {
       position: 'absolute', top: '0', left: '0', width: '100%', height: '100%',
       backgroundColor: '#0a0a0a', color: '#e4e6eb',
@@ -784,8 +812,8 @@
       const tag = media.tagName.toLowerCase();
       const label = media.getAttribute('aria-label');
       const title = media.getAttribute('title');
-      if (label) addDiscovery(`${tag}[aria-label]`, label, isMetaTagMatch(label));
-      if (title) addDiscovery(`${tag}[title]`, title, isMetaTagMatch(title));
+      if (label) addDiscovery(`${tag}[aria-label]`, label, isMetaTagMatch(label), media);
+      if (title) addDiscovery(`${tag}[title]`, title, isMetaTagMatch(title), media);
     }
 
     // SOURCE 2: aria-describedby & aria-labelledby (Official accessibility descriptions)
@@ -796,7 +824,7 @@
           ids.forEach(id => {
             const el = document.getElementById(id.trim());
             const text = el?.textContent?.trim();
-            if (text) addDiscovery(attr, text, isMetaTagMatch(text));
+            if (text) addDiscovery(attr, text, isMetaTagMatch(text), el);
           });
         }
       });
@@ -808,8 +836,8 @@
       if (el === media) return;
       const label = el.getAttribute('aria-label');
       const desc = el.getAttribute('aria-description');
-      if (label) addDiscovery('aria-label', label, isMetaTagMatch(label));
-      if (desc) addDiscovery('aria-desc', desc, isMetaTagMatch(desc));
+      if (label) addDiscovery('aria-label', label, isMetaTagMatch(label), el);
+      if (desc) addDiscovery('aria-desc', desc, isMetaTagMatch(desc), el);
     });
 
     // SOURCE 4: Dynamic Overlays & Subtitles (Scanning for specific classes and patterns)
@@ -824,7 +852,7 @@
       if (el.querySelector('button, a, input')) return;
       const text = el.textContent?.trim();
       if (text && text.length > 3 && text.length < 1000) {
-        addDiscovery('dynamic_text', text, isMetaTagMatch(text));
+        addDiscovery('dynamic_text', text, isMetaTagMatch(text), el);
       }
     });
 
@@ -832,14 +860,14 @@
     const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
     extras.forEach(el => {
       const text = (el.getAttribute('alt') || el.textContent)?.trim();
-      if (text) addDiscovery(el.tagName.toLowerCase(), text, isMetaTagMatch(text));
+      if (text) addDiscovery(el.tagName.toLowerCase(), text, isMetaTagMatch(text), el);
     });
 
     // SOURCE 6: Data Attributes (Facebook's internal markers)
     const dataEls = reelNode.querySelectorAll('[data-desc], [data-description], [data-content], [data-text], [data-caption]');
     dataEls.forEach(el => {
       const text = (el.getAttribute('data-desc') || el.getAttribute('data-description') || el.getAttribute('data-content') || el.getAttribute('data-text') || el.getAttribute('data-caption'))?.trim();
-      if (text) addDiscovery('data-attr', text, isMetaTagMatch(text));
+      if (text) addDiscovery('data-attr', text, isMetaTagMatch(text), el);
     });
 
     // SOURCE 7: Hidden Metadata Divs
@@ -847,7 +875,7 @@
     hidden.forEach(el => {
       const text = el.textContent?.trim();
       if (text && text.length > 10 && text.length < 1000 && !text.includes('{')) {
-        addDiscovery('hidden_meta', text, isMetaTagMatch(text));
+        addDiscovery('hidden_meta', text, isMetaTagMatch(text), el);
       }
     });
 
@@ -860,7 +888,7 @@
           ids.forEach(id => {
             const labelEl = document.getElementById(id.trim());
             const text = labelEl?.textContent?.trim();
-            if (text) addDiscovery(`broad_${attr}`, text, isMetaTagMatch(text));
+            if (text) addDiscovery(`broad_${attr}`, text, isMetaTagMatch(text), labelEl);
           });
         }
       });
@@ -871,11 +899,11 @@
     if (parent) {
       const nearby = parent.querySelectorAll('div, span, p');
       nearby.forEach(el => {
-        if (el.contains(media || reelNode) || el.querySelector('button, a')) return;
+        if (el.contains(media || reelNode) || el.querySelector('button, a') || el.closest('.fr-ncf-placeholder')) return;
         const text = el.textContent?.trim();
         if (text && text.length > 8 && text.length < 300) {
           const isTag = isMetaTagMatch(text);
-          if (addDiscovery('nearby_text', text, isTag)) {
+          if (addDiscovery('nearby_text', text, isTag, el)) {
             // Live Stream to Console HUD
             const entry = `[nearby] • ${isTag ? 'MATCH' : 'TEXT'}: ${text.substring(0, 100)}`;
             if (!STATS.discoveredTextStream.includes(entry)) {
@@ -908,6 +936,12 @@
 
     cachedMetaContext = metaSummary || null;
     cachedMetaContextId = nodeId;
+
+    // v0.8.11 Fix: Store metadata in registry to prevent "blindness" on scroll-back
+    if (nodeId && SESSION_REEL_REGISTRY.has(nodeId)) {
+      SESSION_REEL_REGISTRY.get(nodeId).meta = cachedMetaContext;
+    }
+
     return cachedMetaContext;
   };
 
@@ -1436,11 +1470,21 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Testing v0.8.0: Check global identity first
     const globalId = getFBReelId();
     
+    // v0.8.13 Serious Refactor: Highest priority for persistent identity handles
+    const persistentId = node.getAttribute('data-ncf-id') || node.getAttribute('data-video-id');
+    if (persistentId && /^\d+$/.test(persistentId)) return persistentId;
+    
+    // Check for our own placeholders or unblock buttons
+    const internalRef = node.querySelector('[data-ncf-id], .fr-ncf-placeholder, .fr-ncf-unblock-temp');
+    let foundId = internalRef?.getAttribute('data-ncf-id') || internalRef?.getAttribute('data-video-id') || internalRef?.getAttribute('data-id');
+    
+    if (foundId && /^\d+$/.test(foundId)) {
+      node.setAttribute('data-ncf-id', foundId); // Stamp the container immediately
+      return foundId;
+    }
+
     // v0.6.7: Comprehensive identity extraction (URL + Attributes)
-    // 1. Try internal persistent tag (v0.8.4) then common attributes
-    let id = node.getAttribute('data-ncf-id') ||
-             node.getAttribute('data-video-id') || 
-             node.getAttribute('data-id') || 
+    let id = node.getAttribute('data-id') || 
              node.dataset?.videoid ||
              (node.id && /^\d+$/.test(node.id) ? node.id : null);
              
@@ -1459,8 +1503,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       id = node.querySelector('video, audio')?.getAttribute('data-video-id');
     }
 
-    if (id && !/^\d+$/.test(id)) id = null;
-    return id || globalId || null;
+    if (id && /^\d+$/.test(id)) {
+        node.setAttribute('data-ncf-id', id); // Defensive stamping
+        return id;
+    }
+    
+    id = null;
+    return id || globalId || (node ? (node.id && /^\d+$/.test(node.id) ? node.id : null) : null);
   };
 
   /**
@@ -1538,7 +1587,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     
     // v0.6.1: Aggressive identity recovery. Use the observer's current ID if DOM-scraping fails.
     // This ensures CURR identity persists even after a reel is blocked and media is removed.
-    const id = getReelId(activeReel) || STATS.currentReelId;
+    const reelId = getReelId(activeReel);
+    
+    // v0.8.10 Fix: Prevent identity "stutter" or stale data during transitions.
+    // Do not trust DOM scraping if the centered reel ID doesn't match the tracked session ID.
+    if (reelId && STATS.currentReelId && reelId !== STATS.currentReelId) return null;
+
+    const id = reelId || STATS.currentReelId;
     
     let name = getReelAuthor(activeReel);
 
@@ -1548,12 +1603,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     } 
     
     // PERSISTENCE: Recover from registry if DOM is stripped (blocked state)
-    if (!name && id && SESSION_REEL_REGISTRY.has(id)) {
+    if ((!name || name === 'Searching...') && id && SESSION_REEL_REGISTRY.has(id)) {
       name = SESSION_REEL_REGISTRY.get(id).name;
     }
 
     // PERSISTENCE: Fallback to network map
-    if (!name && id && CREATOR_DATA_MAP.has(id)) {
+    if ((!name || name === 'Searching...') && id && CREATOR_DATA_MAP.has(id)) {
       name = CREATOR_DATA_MAP.get(id);
       updateReelRegistry(id, name);
     }
@@ -1568,9 +1623,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       ? 'cursor:pointer; margin:0; padding:1px 4px; font-size:14px; border:2px solid; font-weight:bold;'
       : 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
 
-    // v0.8.4 Fix: Prioritize Registry for CURR display to avoid blindness on blocked reels
+    // v0.8.9 Fix: Robust Creator Resolution for HUD.
+    // If the ID is in flux or the creator is unknown, we explicitly show "Searching..." 
+    // to prevent "stuck" genre highlights from the previous reel.
     const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
-    const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
+    const resolvedName = (entry?.name && !['Unknown', 'Searching...', 'none'].includes(entry.name)) ? entry.name : getCachedCreator();
+    const currentCreator = (resolvedName && !['Unknown', 'Searching...', 'none'].includes(resolvedName)) ? resolvedName : null;
+    const displayCreator = currentCreator || (STATS.authorRetryCount > 0 ? 'Searching...' : 'Not Detected');
 
     let ui = document.getElementById('fr-ncf-overlay');
 
@@ -1875,6 +1934,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                          e.target.closest('#fr-set-hide-curr') ||
                          e.target.closest('#fr-set-hide-last') ||
                          e.target.closest('#fr-set-debug-mode') ||
+                         e.target.closest('#fr-set-dont-kill-media') ||
                          e.target.closest('#fr-set-analytics-enabled');
           if (!target) return;
 
@@ -1885,6 +1945,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             const nameToRemove = target.getAttribute('data-name');
             GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
             cachedCreator = null;
+            saveFilters();
+          } else if (target.id === 'fr-set-dont-kill-media') {
+            SETTINGS.dontKillMedia = !SETTINGS.dontKillMedia;
             saveFilters();
             updateUI();
           } else if (target.classList.contains('fr-meta-tag-remove')) {
@@ -2045,6 +2108,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             <input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
             <span>?hide last</span>
           </div>
+          <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-dont-kill-media">
+            <input type="checkbox" ${SETTINGS.dontKillMedia ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+            <span style="color:#ff7a00;">🛠️ Don't Kill Media</span>
+          </div>
           <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-debug-mode">
             <input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
             <span>🔍 Debug Mode</span>
@@ -2198,8 +2265,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const titleText = `R.Filter ${GM_info.script.version} ✔️`;
 
     // Dynamic Search status for UI
-    const searchingHtml = STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>';
-    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>`;
+    const searchingHtml = `<span style="color:orange">${displayCreator}</span>`;
+    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${searchingHtml}</span>`;
     
     // v0.7.9: Robust LAST display - Look up the previous reel in the registry and wait for a valid name.
     const prevEntry = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
@@ -2237,7 +2304,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         <strong style="font-size:13px; color:#fff; flex-shrink:0;">Meta:</strong>
         <button id="fr-btn-manage-prefixes" style="${miniBtnStyle}">Meta Text tags</button>
       </div>
-      <div style="color:#fff; font-size:9px; font-style:italic; line-height:1.2; white-space:pre-wrap; max-width:min(25vw, 350px); overflow-wrap:break-word; margin-top:2px;">
+      <div style="color:#fff; font-size:9px; font-style:italic; line-height:1.2; white-space:pre-wrap; max-width:min(25vw, 350px); overflow-wrap:break-word; margin-top:2px; min-height:2.4em;">
         ${displayMeta}
       </div>
     `;
@@ -2545,34 +2612,58 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   console.log(`[FR-NCF] Audit: ${BLOCKED_CREATORS.size} creators, ${Object.keys(GENRE_DATA).length} genres. HideStats: ${SETTINGS.hideCounts}`);
 
   /**
-   * Logic to check the current Reel and skip if necessary
+   * Phase 1: High-Speed Identity Sync (v0.8.6)
+   * Runs every frame to ensure HUD and Logs track movement instantly.
    */
-  const checkAndEnforceSkip = () => {
+  const syncReelIdentity = () => {
     const activeReel = getActiveReel();
     const reelId = getReelId(activeReel);
-    const media = activeReel?.querySelector('video, audio');
 
-    // --- 0.7.8 Simplified Identity Tracking ---
+    // URL and Physical ID Check
     const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
     const physicalId = (reelId && reelId !== 'searching') ? reelId : null;
     
     // v0.8.4 FIX: Prioritize physical presence (reelId) then URL to solve identity blindness
-    const effectiveId = physicalId || (urlId || (activeReel ? 'searching' : 'none'));
+    let effectiveId = physicalId || (urlId || (activeReel ? (reelId || 'searching') : 'none'));
 
-    if (activeReel && effectiveId !== 'none' && effectiveId !== STATS.currentReelId) {
+    // v0.8.12: Predictive Navigation (Session Sequence Map)
+    // If we are blind but scrolling BACK, look up the registry for the previous session number
+    if (effectiveId === 'searching' && isScrollingUp && STATS.previousReelId) {
+        const prevEntry = SESSION_REEL_REGISTRY.get(STATS.previousReelId);
+        if (prevEntry?.statNum) {
+            const targetNum = prevEntry.statNum - 1;
+            for (const [id, entry] of SESSION_REEL_REGISTRY.entries()) {
+                if (entry.statNum === targetNum) {
+                    effectiveId = id;
+                    console.log(`[FR-NCF] Predictive Identity: Determined ID ${id} via Sequence Map (#${targetNum})`);
+                    break;
+                }
+            }
+        }
+    }
+
+    if (effectiveId !== 'none' && effectiveId !== STATS.currentReelId) {
       // --- 0.7.9 Identity Handoff ---
       // Capture the ID of the reel we are leaving so the HUD can look back at the registry history.
       if (STATS.currentReelId && !['none', 'searching'].includes(STATS.currentReelId)) {
       }
 
-      const departingId = STATS.currentReelId; // Capture exactly where we are leaving from
+      // v0.8.9: Immediate Cache Invalidation on transition to prevent stale data "blindness"
+      const departingId = STATS.currentReelId;
       STATS.previousReelId = departingId;
 
       // 1. STATE SWAP
       STATS.currentReelId = effectiveId;
       
+      // v0.8.12: Proactive Container Stamping
+      // Stamp the container IMMEDIATELY so it survives any future killVideos calls
+      if (activeReel && effectiveId && /^\d+$/.test(effectiveId)) { activeReel.setAttribute('data-ncf-id', effectiveId); activeReel.setAttribute('data-video-id', effectiveId); }
+      
       // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
       const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
+      // v0.8.11 Fix: Restore metadata from registry if available to prevent blindness
+      STATS.lastMetaContext = registryEntry?.meta || null;
+
       let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown') 
           ? registryEntry.name 
           : (CREATOR_DATA_MAP.get(effectiveId) || (urlId ? CREATOR_DATA_MAP.get(urlId) : null) || 'Searching...');
@@ -2582,7 +2673,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           currentName = getReelAuthor(activeReel) || 'Searching...';
       }
 
-      updateReelRegistry(effectiveId, currentName);
+      if (currentName !== 'Searching...') updateReelRegistry(effectiveId, currentName);
 
       // 2. LOGGING: Sequence-Based Direction Detection
       const oldEntry = SESSION_REEL_REGISTRY.get(departingId);
@@ -2598,27 +2689,40 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       logReelState(effectiveId, currentName, direction);
       
-      // Force immediate cache invalidation and reset for new card
-      cachedCreator = null; 
-      STATS.authorRetryCount = 0;
-      STATS.lastMetaContext = null;
-      
-      // Update global stats for new reels seen
+      // Update global stats
       if (!SETTINGS.hideCounts) {
         STATS.total++;
         saveStats();
       }
       
-      checkAndSaveAnalyticsReport();
       updateUI();
+    }
+  };
 
-      // React Sync: Force follow-up scans to catch delayed DOM updates
-      setTimeout(() => { cachedCreator = null; updateUI(); }, 300);
-      setTimeout(() => { cachedCreator = null; updateUI(); }, 800);
-    } else if (media && media.src && media.src !== STATS.currentVideoSrc) {
-      // Backup Detection: Source change (handles same ID but different content if FB reuses nodes)
-      STATS.currentVideoSrc = media.src;
-      updateUI();
+  /**
+   * Phase 2: Throttled Skip Enforcement (v0.8.6)
+   */
+  const enforceBlocking = () => {
+    const activeReel = getActiveReel();
+    const reelId = getReelId(activeReel);
+    const media = activeReel?.querySelector('video, audio');
+    const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
+    const effectiveId = (reelId && reelId !== 'searching') ? reelId : (urlId || STATS.currentReelId);
+
+    // v0.8.9 Guard: Prevent "Stuck Genre" blindness.
+    // If the physical ID doesn't match the synchronized ID, wait for sync to settle.
+    if (!effectiveId || (effectiveId !== STATS.currentReelId && effectiveId !== 'searching')) return;
+
+    if (activeReel && effectiveId) {
+      // Force immediate cache invalidation and reset for new card
+      cachedCreator = null; 
+      STATS.authorRetryCount = 0;
+      checkAndSaveAnalyticsReport();
+
+      if (media && media.src && media.src !== STATS.currentVideoSrc) {
+          STATS.currentVideoSrc = media.src;
+          updateUI();
+      }
     }
 
     const currentCreator = STATS.isSkipping ? null : getCachedCreator();
@@ -2673,7 +2777,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (shouldBlock && (currentCreator || isBannedId)) {
         console.log(`[FR-NCF] checkAndEnforceSkip: Authoritative skip [${reason}]`);
         addToLog(currentCreator || 'Unknown', reason, 'dom');
-        logReelState(reelId, currentCreator, null, 'AUTOSKIP'); // Mark the existing log entry for this reel as autoskipped
+        logReelState(effectiveId, currentCreator, null, 'AUTOSKIP'); // v0.8.11 Fix: Use effectiveId to ensure logging on blocked reels
         
         if (!SETTINGS.hideCounts) {
           STATS.blocked++;
@@ -2698,7 +2802,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (mutationThrottle) return;
     mutationThrottle = true;
 
-    checkAndEnforceSkip();
+    enforceBlocking();
     debouncedUpdateUI();
 
     // Throttle callbacks to max 4 per second
@@ -2713,7 +2817,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     lazyLoadThrottle = true;
 
     // Check for newly inserted reel elements and trigger immediate update
-    checkAndEnforceSkip();
+    enforceBlocking();
     // Priority update for lazy-loaded content
     updateUI();
 
@@ -2760,13 +2864,18 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       lastMetadataScan = now;
     }
 
+    // v0.8.6/0.8.7: High-Speed Identity Sync runs every frame.
+    // CRITICAL: Must run BEFORE enforceBlocking to ensure arrival is logged before potential skip.
+    syncReelIdentity();
+
     // Run identity sync and skip enforcement every 250ms for high responsiveness
     if (now - lastCheckTime > 250) {
       hookConsole(); 
       hookFbt();
-      checkAndEnforceSkip(); // Heartbeat to sync UI/Logic with active card
+      enforceBlocking(); // Throttled skip logic
       lastCheckTime = now;
     }
+
     requestAnimationFrame(performCheck);
   };
   requestAnimationFrame(performCheck);

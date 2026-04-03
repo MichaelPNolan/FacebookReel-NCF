@@ -1,7 +1,7 @@
 # Project: Facebook Reel - Network Content Filter
-## Project Status (as of April 6, 2026)
+## Project Status (as of April 15, 2026)
 
-### Current Version: v0.8.4
+### Current Version: v0.8.13
 - Network-level filtering of Facebook Reels via GraphQL interception
 - Advanced creator filtering with block/allow lists
 - Metadata pattern detection for automated content identification
@@ -12,8 +12,23 @@
 - Optional analytics and debug modes
 
 ### Recent Improvements (v0.8.x series):
-- **Persistent Identity handles (v0.8.4)**: Implemented `data-ncf-id` tagging on blocked containers to prevent identity loss during navigation. Blocked reels now correctly maintain their sequence and session numbering in logs.
-- **Non-Blind Identity Tracking (v0.8.3)**: Ensured HUD and logs correctly identify blocked reels by prioritizing Registry data over the (often stripped) DOM. Added `[BLOCKED]` status tags to navigation logs.
+- **Serious Refactor Finalization (v0.8.13)**: Successfully implemented the prioritized `persistentId` check in `getReelId`. Integrated Surgical Media Cleanup to migrate identity tags (`data-ncf-label`) before element destruction.
+- **Predictive Identity Sync (v0.8.12)**: Implemented "Session Sequence Map" to identify reels during "blind" frames by using `statNum` decrements during scroll-back.
+- **Proactive Container Stamping**: The script now tags containers with `data-ncf-id` immediately upon arrival, preventing identity loss if media is later killed.
+- **Predictive Identity Sync (v0.8.12)**: Implemented "Session Sequence Map" to identify reels during "blind" frames by using `statNum` decrements during scroll-back.
+- **Proactive Container Stamping**: The script now tags containers with `data-ncf-id` immediately upon arrival, preventing identity loss if media is later killed.
+- **Metadata Pollution Fix (v0.8.11)**: Updated the discovery engine to ignore NCF-injected placeholder text, preventing redundant HUD resizing and false-positive metadata scrapes.
+- **Metadata Persistence (v0.8.11)**: Integrated metadata context into the `SESSION_REEL_REGISTRY`. Metadata is now "remembered" when scrolling back to blocked reels.
+- **UI Stability Fix**: Resolved HUD flickering and resizing by removing the periodic metadata wipe and adding `min-height` constraints to the HUD template.
+- **Restored [AUTOSKIP] Logging**: Fixed a bug where skips weren't logged on blocked reels by switching the logging target to the `effectiveId`.
+- **UI Restoration (v0.8.10)**: Fixed a regression where genre buttons were omitted from the main HUD template.
+- **Transactional Identity Guard (v0.8.9)**: Resolved "Stuck Genre" false positives and HUD blindness by implementing a strict sync guard between high-speed identity detection and throttled enforcement. Fixed ReferenceErrors in the HUD.
+- **Debug Mode: "Don't Kill Media" (v0.8.8)**: Added a toggle to prevent the script from deleting video/audio elements on blocked reels, solving "identity blindness" for testing.
+- **Restored [AUTOSKIP] Logging**: Fixed a logic bug where navigation tags prevented status updates in the console.
+- **Identity Extraction Priority**: Identity is now resolved and tagged to the container *before* any content suppression occurs.
+- **Synchronized Logging (v0.8.7)**: Resolved missing `[AUTOSKIP]` tags by re-ordering the check-loop to prioritize arrival sync over skip enforcement. 
+- **Enhanced Identity Persistence**: Improved `data-ncf-id` capture to pull from media elements before they are removed by `killVideos`, eliminating scroll-back blindness.
+- **High-Speed Identity Tracker (v0.8.6)**: Separated identity resolution from skip enforcement. Identity sync now runs at 60fps to eliminate blindness on blocked reels.
 - **Enhanced Navigation Logging (v0.8.2)**: Implemented sequence-based tracking in the `reelid` console mode with `[BACK]`, `[NEXT]`, and `[AUTOSKIP]` tagging.
 - **Registry-Aware Discovery**: Optimized scroll-back performance by utilizing cached identity data from the registry instead of re-scraping the DOM.
 - **Robust Identity Extraction**: Integrated multi-method ID extraction using URL, Meta (og:url), and DOM Link scraping.
@@ -45,7 +60,7 @@
 ## Mission Statement
 This script is to help people fight against doomscrolling misinformation, distraction, inappropriate content or whatever variation is what the user deems helpful to take back their time. AI can help fight algorithms forced on users when leveraged to generate good software. Code is the architecture of our digital experience; let us build it with intentionality and respect for the human mind.
 
-## Current Feature Set (v0.5.11)
+## Current Feature Set (v0.8.9)
 
 ### Core Filtering Engine
 - **Dual-Channel Interception**: Intercepts both `fetch` and `XMLHttpRequest` (XHR) for total coverage of GraphQL traffic (v0.1.14).
