@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.9.1
+// @version     0.9.2
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -1052,12 +1052,13 @@
     if (!STATS.currentReelId || (STATS.isSkipping && !force)) return;
 
     const currentCreator = getCachedCreator();
+    const isBannedId = BANNED_VIDEO_IDS.has(STATS.currentReelId);
     
     // v0.5.6: Find specific genre name for better logging
     const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
       GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
     ) : null;
-    
+
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
     const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
     
@@ -2705,30 +2706,46 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    */
   const extractInitialReelPayload = () => {
     const scripts = document.querySelectorAll('script[type="application/json"][data-sjs]');
-    const MIN_LEN = 50000;
+    const MIN_LEN = 20000; // Lowered to be more inclusive of initial payloads
+
+    if (SETTINGS.debugMode) console.log(`[FR-NCF] SJS Search: Found ${scripts.length} candidate scripts.`);
 
     for (const script of scripts) {
       const contentLen = parseInt(script.getAttribute('data-content-len') || '0');
       const rawContent = script.textContent;
+      const isRelay = rawContent.includes('ScheduledServerJS');
+
+      if (SETTINGS.debugMode) {
+        console.log(`[FR-NCF] Script Check: len=${contentLen} (min=${MIN_LEN}), isRelay=${isRelay}`);
+      }
 
       // Filter by size threshold and specific internal Relay keys
-      if (contentLen > MIN_LEN && rawContent.includes('ScheduledServerJS')) {
-        if (SETTINGS.debugMode) {
-          STATS.discoveredTextStream.push(`[SJS-Found] Matching script found: ${contentLen} bytes. Parsing...`);
-        }
+      if (contentLen > MIN_LEN && isRelay) {
         try {
           const payload = JSON.parse(rawContent);
           
-          // Deep search for video or node keys which contain the Reel metadata
+          // Deep search for "fields of interest"
           const videoData = findKeyDeep(payload, 'video') || findKeyDeep(payload, 'node');
           
           if (videoData) {
             if (SETTINGS.debugMode) {
-              STATS.discoveredTextStream.push(`[SJS-Success] Successfully extracted Relay node from script.`);
+              const topKeys = Object.keys(videoData).slice(0, 5).join(', ');
+              STATS.discoveredTextStream.push(`[SJS-Success] Found video data (${contentLen}b). Keys: ${topKeys}`);
             }
             // Pass to existing processor to update registry and check for blocks
             processDataNode(videoData);
             return videoData;
+          } else {
+            // Fallback: Check for Meta Text Tags if standard keys are missing
+            const matchedTag = getMatchedMetaTag(rawContent);
+            if (matchedTag) {
+              if (SETTINGS.debugMode) {
+                STATS.discoveredTextStream.push(`[SJS-Hint] No video key, but raw text matches Tag: ${matchedTag}`);
+              }
+            } else if (SETTINGS.debugMode) {
+              const topKeys = Object.keys(payload).slice(0, 5).join(', ');
+              STATS.discoveredTextStream.push(`[SJS-Fail] Parsed ${contentLen}b script but no video keys or Meta Tags. Keys: ${topKeys}`);
+            }
           }
         } catch (e) {
           console.error('[FR-NCF] Failed to parse primary metadata payload:', e);
@@ -2743,18 +2760,31 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    * Runs on script start to identify the first reel delivered via SSR.
    */
   const bridgeInitialIdentity = () => {
-    const initialData = extractInitialReelPayload();
-    if (initialData) {
-      const videoId = initialData.video_id || initialData.id;
-      const creator = initialData.owner?.name;
-      if (videoId && creator) {
-        console.log(`[FR-NCF] Identity Bridge: Found initial reel ${videoId} by ${creator}`);
-        // Seed the registry and STATS to ensure the first reel is tracked correctly
-        updateReelRegistry(videoId, creator);
-        STATS.currentReelId = videoId;
-        debouncedUpdateUI();
+    let attempts = 0;
+    const maxAttempts = 15;
+
+    if (SETTINGS.debugMode) console.log('[FR-NCF] Identity Bridge: Starting polling sequence...');
+
+    const poll = setInterval(() => {
+      attempts++;
+      const initialData = extractInitialReelPayload();
+      
+      if (initialData || attempts >= maxAttempts) {
+        clearInterval(poll);
+        if (initialData) {
+          const videoId = initialData.video_id || initialData.id;
+          const creator = initialData.owner?.name || initialData.actors?.[0]?.name;
+          if (videoId && creator) {
+            console.log(`[FR-NCF] Identity Bridge: Found initial reel ${videoId} by ${creator}`);
+            updateReelRegistry(videoId, creator);
+            STATS.currentReelId = videoId;
+            debouncedUpdateUI();
+          }
+        } else if (SETTINGS.debugMode) {
+          console.warn('[FR-NCF] Identity Bridge: Timed out without finding SSR data.');
+        }
       }
-    }
+    }, 1000);
   };
   // Execute the bridge immediately to catch the SSR data
   bridgeInitialIdentity();
@@ -2855,8 +2885,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
 
       // Check against blocklists (v0.5.9: including metadata pattern matching at network level)
-      const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
-      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre || isMetaMatch;
+      const matchedTag = combinedMeta ? getMatchedMetaTag(combinedMeta) : null;
+      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre || !!matchedTag;
 
       if (shouldBlock) {
         if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
@@ -2867,7 +2897,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           }
           
           STATS.lastBlockedCreator = creatorName || 'Unknown';
-          const reason = isMetaMatch ? `Meta:${matchedTag}` : (isInBlockedGenre ? 'Genre' : 'Creator');
+          const reason = matchedTag ? `Meta:${matchedTag}` : (isInBlockedGenre ? 'Genre' : 'Creator');
           addToLog(creatorName || 'Unknown', reason, 'network');
         }
         
