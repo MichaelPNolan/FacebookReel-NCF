@@ -251,6 +251,9 @@
   let isResizingConsole = false;
   let resizeStartWidthConsole, resizeStartHeightConsole, resizeStartXConsole, resizeStartYConsole;
 
+  let isResizingManager = false;
+  let resizeStartWidthManager, resizeStartHeightManager, resizeStartXManager, resizeStartYManager;
+
   /**
    * Detects scroll direction to differentiate between natural scrolling and user scroll-back.
    * Allows graceful display of blocked content messages when user manually scrolls up.
@@ -326,7 +329,9 @@
     consoleHudTop: '',  // v0.9.0: Saved console HUD top position
     consoleHudWidth: '', // v0.9.0: Saved console HUD width
     consoleHudHeight: '', // v0.9.0: Saved console HUD height
-    consoleHudOpacity: '' // v0.9.0: Saved console HUD opacity
+    consoleHudOpacity: '', // v0.9.0: Saved console HUD opacity
+    genreManagerWidth: '220px', // v0.9.1: Persistent width for secondary HUD
+    genreManagerHeight: '300px'  // v0.9.1: Persistent height for secondary HUD
   });
 
   const saveFilters = () => {
@@ -1688,7 +1693,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       `;
       document.head.appendChild(style);
 
-      ui.onclick = (e) => {
+      // v0.9.1: Switched to onmousedown to ensure reliability against high-frequency innerHTML redraws
+      ui.onmousedown = (e) => {
+        if (e.button !== 0) return; // Only process left-click
         e.stopPropagation();
         const target = e.target.closest('button');
         if (!target) return;
@@ -1925,7 +1932,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           position: 'fixed',
           bottom: '100px',
           left: (mainRect.right + 20) + 'px',
-          width: '200px',
+          width: SETTINGS.genreManagerWidth || '220px',
+          height: SETTINGS.genreManagerHeight || '300px',
           backgroundColor: 'rgba(15, 15, 15, 0.95)',
           color: '#00ff41',
           padding: '10px',
@@ -1936,11 +1944,15 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           border: '1px solid #2196F3',
           boxShadow: '0 0 15px rgba(33, 150, 243, 0.3)',
           maxHeight: 'calc(100vh - 150px)',
-          overflowY: 'auto'
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden'
         });
         document.body.appendChild(manager);
         
-        manager.onclick = (e) => {
+        // v0.9.1: Switched to onmousedown for secondary HUD reliability
+        manager.onmousedown = (e) => {
+          if (e.button !== 0) return; // Only process left-click
           e.stopPropagation();
           const target = e.target.closest('button') || 
                          e.target.closest('#fr-set-hide-counts') ||
@@ -2072,6 +2084,51 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         };
       }
 
+      // v0.9.2: Robust structure initialization for persistent resizability
+      if (!manager.querySelector('#fr-manager-content')) {
+        manager.innerHTML = `
+          <div id="fr-manager-header" style="flex-shrink:0; display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #2196F3; padding-bottom:4px; user-select:none;"></div>
+          <div id="fr-manager-content" style="flex-grow:1; overflow:hidden; margin-bottom:4px;"></div>
+          <div id="fr-manager-footer" style="flex-shrink:0; user-select:none;"></div>
+          <div id="fr-manager-resize-handle" style="position:absolute; bottom:0; right:0; width:20px; height:20px; background:linear-gradient(135deg, transparent 50%, #2196F3 50%); cursor:se-resize; z-index:100; border-radius: 0 0 6px 0;"></div>
+        `;
+
+        const resizeHandle = manager.querySelector('#fr-manager-resize-handle');
+        resizeHandle.addEventListener('mousedown', (e) => {
+          isResizingManager = true;
+          resizeStartXManager = e.clientX;
+          resizeStartYManager = e.clientY;
+          const rect = manager.getBoundingClientRect();
+          resizeStartWidthManager = rect.width;
+          resizeStartHeightManager = rect.height;
+          e.preventDefault();
+          e.stopPropagation();
+        });
+
+        document.addEventListener('mousemove', (e) => {
+          if (!isResizingManager) return;
+          const dx = e.clientX - resizeStartXManager;
+          const dy = e.clientY - resizeStartYManager;
+          manager.style.width = Math.max(180, resizeStartWidthManager + dx) + 'px';
+          manager.style.height = Math.max(150, resizeStartHeightManager + dy) + 'px';
+          e.preventDefault();
+        });
+
+        document.addEventListener('mouseup', () => {
+          if (isResizingManager) {
+            isResizingManager = false;
+            SETTINGS.genreManagerWidth = manager.style.width;
+            SETTINGS.genreManagerHeight = manager.style.height;
+            saveSettings();
+            updateUI();
+          }
+        });
+      }
+
+      const mHeader = manager.querySelector('#fr-manager-header');
+      const mContent = manager.querySelector('#fr-manager-content');
+      const mFooter = manager.querySelector('#fr-manager-footer');
+
       manager.style.left = (mainRect.right + 20) + 'px';
       
       // Fix for flashing/scrolling: Save scroll position before redraw
@@ -2079,7 +2136,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       if (STATS.managingGenre) {
         const allCreators = GENRE_DATA[STATS.managingGenre]?.creators || [];
-        const itemsPerPage = 10;
+        
+        // v0.9.2: Fill available space with rows based on window height
+        // Overhead (95px) = Header(35) + Footer(40) + Window Padding(20)
+        const currentHeight = manager.clientHeight || parseInt(SETTINGS.genreManagerHeight) || 300;
+        const itemsPerPage = Math.max(1, Math.floor((currentHeight - 95) / 22));
+        
         const totalPages = Math.ceil(allCreators.length / itemsPerPage) || 1;
 
         // Bound check for pagination in case items were removed
@@ -2103,14 +2165,14 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           </div>
         ` : '';
 
-        manager.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #2196F3; padding-bottom:4px;">
-            <strong style="color:#2196F3;">${STATS.managingGenre}</strong>
-            <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
-          </div>
-          ${listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>'}
-          ${paginationHtml}
+        mHeader.innerHTML = `
+          <strong style="color:#2196F3;">${STATS.managingGenre}</strong>
+          <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
         `;
+        mHeader.style.borderBottomColor = '#2196F3';
+        mContent.style.overflowY = 'hidden';
+        mContent.innerHTML = listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>';
+        mFooter.innerHTML = paginationHtml;
       } else if (STATS.managingMetaTags) {
         const metaTagsHtml = [...META_TEXT_TAGS].map(t => `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
@@ -2119,22 +2181,22 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           </div>
         `).join('');
 
-        manager.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #ffff00; padding-bottom:4px;">
-            <strong style="color:#ffff00;">META TEXT TAGS</strong>
-            <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
-          </div>
-          <div style="max-height: 200px; overflow-y: auto; margin-bottom: 8px;">
-            ${metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>'}
-          </div>
-          <button id="fr-btn-add-meta-tag" style="${btnStyle} width:100%;">+ Add Meta Tag</button>
+        mHeader.innerHTML = `
+          <strong style="color:#ffff00;">META TEXT TAGS</strong>
+          <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
         `;
+        mHeader.style.borderBottomColor = '#ffff00';
+        mContent.style.overflowY = 'auto';
+        mContent.innerHTML = metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>';
+        mFooter.innerHTML = `<button id="fr-btn-add-meta-tag" style="${btnStyle} width:100%;">+ Add Meta Tag</button>`;
       } else if (STATS.isOptionsOpen) {
-        manager.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #ffff00; padding-bottom:4px;">
-            <strong style="color:#ffff00;">OPTIONS</strong>
-            <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
-          </div>
+        mHeader.innerHTML = `
+          <strong style="color:#ffff00;">OPTIONS</strong>
+          <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
+        `;
+        mHeader.style.borderBottomColor = '#ffff00';
+        mContent.style.overflowY = 'auto';
+        mContent.innerHTML = `
           <div style="display:flex; align-items:center; margin-bottom:5px; cursor:pointer;" id="fr-set-hide-counts">
             <input type="checkbox" ${SETTINGS.hideCounts ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
             <span>?hide counts</span>
@@ -2159,6 +2221,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             <input type="checkbox" ${SETTINGS.analyticsEnabled ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
             <span>📊 Auto-Save Analytics</span>
           </div>
+        `;
+        mFooter.innerHTML = `
           <div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;">
              <button id="fr-btn-new-genre" style="${btnStyle} width:100%;">+ New Genre</button>
              <button id="fr-btn-export" style="${btnStyle} width:100%;">Export JSON</button>
@@ -2220,7 +2284,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         // Make console HUD draggable and resizable (moved after UI updates)
         // Note: Elements are queried after header-ui and resize handle are created/updated
 
-        consoleHud.onclick = (e) => {
+        // v0.9.1: Switched to onmousedown for console HUD reliability
+        consoleHud.onmousedown = (e) => {
+          if (e.button !== 0) return; // Only process left-click
           e.stopPropagation();
           const target = e.target.closest('button');
           if (target?.id === 'fr-console-close') {
