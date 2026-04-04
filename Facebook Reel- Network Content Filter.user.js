@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.9.0
+// @version     0.9.1
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -65,16 +65,37 @@
   const saveObj = (key, obj) => GM_setValue(key, obj);
 
   // Configuration for Meta Text Tags used to identify specific patterns in metadata
-  const META_TEXT_TAGS = loadSet('fr_ncf_meta_tags', ['May be', 'Image may contain', 'Video of', 'Reel showing', 'Image contains']);
+  // v0.9.1: Switched to Object to support per-tag toggles
+  let loadedMetaTags = loadObj('fr_ncf_meta_tags', {
+    '[AI-generated]': true,
+    '[Self-Disclosed AI]': true,
+    '[Auto-generated]': true,
+    '[Gaming]': true,
+    '[Live Broadcast]': true
+  });
+
+  // v0.9.1 Fix: Handle legacy array data conversion to Object
+  if (Array.isArray(loadedMetaTags)) {
+    const converted = {};
+    loadedMetaTags.forEach(tag => { if (tag) converted[tag] = true; });
+    loadedMetaTags = converted;
+  }
+  const META_TEXT_TAGS = loadedMetaTags;
 
   /**
    * Helper to check if a text contains ANY of our Metadata Tags.
    */
-  const isMetaTagMatch = (text) => {
-    if (!text || typeof text !== 'string') return false;
+  const getMatchedMetaTag = (text) => {
+    if (!text || typeof text !== 'string') return null;
     const lower = text.toLowerCase();
-    return [...META_TEXT_TAGS].some(tag => lower.includes(tag.toLowerCase()));
+    // Only match tags that are currently enabled
+    for (const [tag, enabled] of Object.entries(META_TEXT_TAGS)) {
+      if (enabled && lower.includes(tag.toLowerCase())) return tag;
+    }
+    return null;
   };
+
+  const isMetaTagMatch = (text) => !!getMatchedMetaTag(text);
 
   const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
   const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
@@ -336,7 +357,7 @@
 
   const saveFilters = () => {
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
-    saveSet('fr_ncf_meta_tags', META_TEXT_TAGS);
+    saveObj('fr_ncf_meta_tags', META_TEXT_TAGS);
     saveObj('fr_ncf_genres', GENRE_DATA);
     console.log('[FR-NCF] Filters saved to script storage.');
   };
@@ -868,6 +889,14 @@
       if (el.querySelector('button, a, input')) return;
       const text = el.textContent?.trim();
       if (text && text.length > 3 && text.length < 1000) {
+        // v0.9.1: Log Meta matches to discovered stream for visibility
+        const matched = getMatchedMetaTag(text);
+        if (matched) {
+          const entry = `[MetaMatch] • TAG: ${matched} | TEXT: ${text.substring(0, 80)}`;
+          if (!STATS.discoveredTextStream.includes(entry)) {
+            STATS.discoveredTextStream.push(entry);
+          }
+        }
         addDiscovery('dynamic_text', text, isMetaTagMatch(text), el);
       }
     });
@@ -912,7 +941,7 @@
 
     // SOURCE 9: Nearby Human Descriptions (Stream to HUD)
     const parent = reelNode.parentElement;
-    if (parent) {
+    if (SETTINGS.enableNearbyScanning && parent) {
       const nearby = parent.querySelectorAll('div, span, p');
       nearby.forEach(el => {
         if (el.contains(media || reelNode) || el.querySelector('button, a') || el.closest('.fr-ncf-placeholder')) return;
@@ -1954,12 +1983,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         manager.onmousedown = (e) => {
           if (e.button !== 0) return; // Only process left-click
           e.stopPropagation();
-          const target = e.target.closest('button') || 
+          const target = e.target.closest('button') ||
+                         e.target.closest('input[type="checkbox"]') ||
                          e.target.closest('#fr-set-hide-counts') ||
                          e.target.closest('#fr-set-hide-curr') ||
                          e.target.closest('#fr-set-hide-last') ||
-                         e.target.closest('#fr-set-debug-mode') ||
                          e.target.closest('#fr-set-dont-kill-media') ||
+                         e.target.closest('#fr-set-nearby-scan') ||
                          e.target.closest('#fr-set-analytics-enabled');
           if (!target) return;
 
@@ -1979,20 +2009,26 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
             cachedCreator = null;
             saveFilters();
+          } else if (target.classList.contains('fr-meta-tag-toggle')) {
+            const tag = target.getAttribute('data-tag');
+            META_TEXT_TAGS[tag] = !META_TEXT_TAGS[tag];
+            saveFilters();
           } else if (target.id === 'fr-set-dont-kill-media') {
             SETTINGS.dontKillMedia = !SETTINGS.dontKillMedia;
             saveFilters();
             updateUI();
+          } else if (target.id === 'fr-set-nearby-scan') {
+            SETTINGS.enableNearbyScanning = !SETTINGS.enableNearbyScanning;
+            saveSettings();
+            updateUI();
           } else if (target.classList.contains('fr-meta-tag-remove')) {
             const tag = target.getAttribute('data-tag');
-            META_TEXT_TAGS.delete(tag);
+            delete META_TEXT_TAGS[tag];
             saveFilters();
           } else if (target.id === 'fr-btn-add-meta-tag') {
             const tag = prompt('Add Meta Text Tag (e.g. "May be"):');
-            if (tag) {
-              META_TEXT_TAGS.add(tag);
-              saveFilters();
-            }
+            META_TEXT_TAGS[tag] = true;
+            saveFilters();
           } else if (target.id === 'fr-set-hide-counts') {
             SETTINGS.hideCounts = !SETTINGS.hideCounts;
             saveSettings();
@@ -2035,7 +2071,15 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                 try {
                   const data = JSON.parse(readerEvent.target.result);
                   if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
-                  if (data.meta_tags || data.ai_prefixes) saveSet('fr_ncf_meta_tags', new Set(data.meta_tags || data.ai_prefixes));
+                  if (data.meta_tags || data.ai_prefixes) {
+                    let tags = data.meta_tags || data.ai_prefixes;
+                    if (Array.isArray(tags)) {
+                      const obj = {};
+                      tags.forEach(t => obj[t] = true);
+                      tags = obj;
+                    }
+                    saveObj('fr_ncf_meta_tags', tags);
+                  }
                   if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
                   if (data.genres) saveObj('fr_ncf_genres', data.genres);
                   alert('Configuration imported successfully! Reloading...');
@@ -2069,11 +2113,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             a.click();
             URL.revokeObjectURL(url);
             flashError('Pattern report downloaded!');
-          } else if (target.id === 'fr-set-debug-mode') {
-            // NEW: Toggle debug mode for enhanced Metadata pattern discovery logging
-            SETTINGS.debugMode = !SETTINGS.debugMode;
-            saveSettings();
-            flashError(`Debug mode: ${SETTINGS.debugMode ? 'ON' : 'OFF'}`);
           } else if (target.id === 'fr-set-analytics-enabled') {
             // NEW: Toggle analytics auto-save (default off)
             SETTINGS.analyticsEnabled = !SETTINGS.analyticsEnabled;
@@ -2174,9 +2213,16 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         mContent.innerHTML = listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>';
         mFooter.innerHTML = paginationHtml;
       } else if (STATS.managingMetaTags) {
-        const metaTagsHtml = [...META_TEXT_TAGS].map(t => `
+        const nearbyToggleHtml = `
+          <div style="display:flex; align-items:center; margin-bottom:10px; border-bottom:1px solid #444; padding-bottom:5px; cursor:pointer;" id="fr-set-nearby-scan">
+            <input type="checkbox" ${SETTINGS.enableNearbyScanning ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+            <span style="color:#0f4; font-size:10px;">Enable Nearby Text Scanning</span>
+          </div>
+        `;
+        const metaTagsHtml = Object.entries(META_TEXT_TAGS).map(([t, enabled]) => `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
-            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-size:9px; color:#fff;">${t}</span>
+            <input type="checkbox" class="fr-meta-tag-toggle" data-tag="${t}" ${enabled ? 'checked' : ''} style="margin-right:8px; cursor:pointer;">
+            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-size:9px; color:${enabled ? '#fff' : '#666'};">${t}</span>
             <button class="fr-meta-tag-remove" data-tag="${t}" style="${btnStyle} color:#ff4141; border-color:#411;">DEL</button>
           </div>
         `).join('');
@@ -2187,7 +2233,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         `;
         mHeader.style.borderBottomColor = '#ffff00';
         mContent.style.overflowY = 'auto';
-        mContent.innerHTML = metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>';
+        mContent.innerHTML = nearbyToggleHtml + (metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>');
         mFooter.innerHTML = `<button id="fr-btn-add-meta-tag" style="${btnStyle} width:100%;">+ Add Meta Tag</button>`;
       } else if (STATS.isOptionsOpen) {
         mHeader.innerHTML = `
@@ -2212,10 +2258,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-dont-kill-media">
             <input type="checkbox" ${SETTINGS.dontKillMedia ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
             <span style="color:#ff7a00;">🛠️ Don't Kill Media</span>
-          </div>
-          <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-debug-mode">
-            <input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
-            <span>🔍 Debug Mode</span>
           </div>
           <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-analytics-enabled">
             <input type="checkbox" ${SETTINGS.analyticsEnabled ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
@@ -2288,7 +2330,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         consoleHud.onmousedown = (e) => {
           if (e.button !== 0) return; // Only process left-click
           e.stopPropagation();
-          const target = e.target.closest('button');
+          const target = e.target.closest('button') || e.target.closest('#fr-console-debug-toggle');
           if (target?.id === 'fr-console-close') {
             STATS.isConsoleOpen = false;
             updateUI();
@@ -2298,6 +2340,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             else if (STATS.consoleMode === 'reelid') STATS.reelIdLogs = [];
             else STATS.consoleLogs = [];
 
+            updateUI();
+          } else if (target?.id === 'fr-console-debug-toggle') {
+            SETTINGS.debugMode = !SETTINGS.debugMode;
+            if (SETTINGS.debugMode) {
+              STATS.discoveredTextStream.push("[SYSTEM] Debug Mode Enabled: Extracting deep JSON metadata...");
+            }
+            saveSettings();
             updateUI();
           } else if (target?.id === 'fr-console-mode-toggle') {
             // v0.6.4: Cycle through 3 console modes
@@ -2328,6 +2377,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           <strong style="color:#00ff41;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong>
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
+          <label title="Toggle Deep Metadata Discovery" id="fr-console-debug-toggle" style="display:flex; align-items:center; cursor:pointer; font-size:10px; color:#0f4; border:1px solid #444; padding:2px 4px; border-radius:3px; background:rgba(0,50,0,0.3);">
+            <input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''} style="margin-right:4px; pointer-events:none;"> DEBUG 🔍
+          </label>
           <input type="range" id="fr-console-opacity-slider" min="20" max="100" value="${SETTINGS.consoleHudOpacity ? parseInt(SETTINGS.consoleHudOpacity * 100) : 97}" style="width:60px; cursor:pointer;">
           <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button>
           <button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:9px;">Clr</button>
@@ -2620,6 +2672,94 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   };
 
   /**
+   * v0.9.1: Deep-search helper for Relay/GraphQL caches.
+   * Uses an iterative stack-based approach for performance on 100kb+ objects.
+   */
+  const findKeyDeep = (obj, targetKey, maxDepth = 50) => {
+    if (!obj || typeof obj !== 'object') return null;
+    
+    const stack = [{ node: obj, depth: 0 }];
+    while (stack.length > 0) {
+      const { node, depth } = stack.pop();
+      
+      if (depth > maxDepth) continue;
+      if (!node || typeof node !== 'object') continue;
+
+      if (Object.prototype.hasOwnProperty.call(node, targetKey)) {
+        return node[targetKey];
+      }
+
+      // Add children to stack
+      for (const key in node) {
+        if (typeof node[key] === 'object' && node[key] !== null) {
+          stack.push({ node: node[key], depth: depth + 1 });
+        }
+      }
+    }
+    return null;
+  };
+
+  /**
+   * v0.9.1: Primary scraper for the initial page load metadata.
+   * Extracts the Relay/GraphQL payload from static <script> tags.
+   */
+  const extractInitialReelPayload = () => {
+    const scripts = document.querySelectorAll('script[type="application/json"][data-sjs]');
+    const MIN_LEN = 50000;
+
+    for (const script of scripts) {
+      const contentLen = parseInt(script.getAttribute('data-content-len') || '0');
+      const rawContent = script.textContent;
+
+      // Filter by size threshold and specific internal Relay keys
+      if (contentLen > MIN_LEN && rawContent.includes('ScheduledServerJS')) {
+        if (SETTINGS.debugMode) {
+          STATS.discoveredTextStream.push(`[SJS-Found] Matching script found: ${contentLen} bytes. Parsing...`);
+        }
+        try {
+          const payload = JSON.parse(rawContent);
+          
+          // Deep search for video or node keys which contain the Reel metadata
+          const videoData = findKeyDeep(payload, 'video') || findKeyDeep(payload, 'node');
+          
+          if (videoData) {
+            if (SETTINGS.debugMode) {
+              STATS.discoveredTextStream.push(`[SJS-Success] Successfully extracted Relay node from script.`);
+            }
+            // Pass to existing processor to update registry and check for blocks
+            processDataNode(videoData);
+            return videoData;
+          }
+        } catch (e) {
+          console.error('[FR-NCF] Failed to parse primary metadata payload:', e);
+        }
+      }
+    }
+    return null;
+  };
+
+  /**
+   * v0.9.1: Bridge the "Initial Blindness" gap.
+   * Runs on script start to identify the first reel delivered via SSR.
+   */
+  const bridgeInitialIdentity = () => {
+    const initialData = extractInitialReelPayload();
+    if (initialData) {
+      const videoId = initialData.video_id || initialData.id;
+      const creator = initialData.owner?.name;
+      if (videoId && creator) {
+        console.log(`[FR-NCF] Identity Bridge: Found initial reel ${videoId} by ${creator}`);
+        // Seed the registry and STATS to ensure the first reel is tracked correctly
+        updateReelRegistry(videoId, creator);
+        STATS.currentReelId = videoId;
+        debouncedUpdateUI();
+      }
+    }
+  };
+  // Execute the bridge immediately to catch the SSR data
+  bridgeInitialIdentity();
+
+  /**
    * Deeply scans an object for Reel/Video nodes and filters them.
    */
   const processDataNode = (obj) => {
@@ -2653,18 +2793,52 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     
     if (isReel) {
       const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
-      // Try several common GraphQL paths for creator names
+      
+      // v0.9.1 Analysis: creator/owner data path priority
       const creatorName = (
+        obj.owner?.name ||
         obj.actors?.[0]?.name ||
-        obj.owner?.name || obj.author?.name || obj.video_owner?.name || 
+        obj.author?.name || obj.video_owner?.name || 
         obj.owner?.display_name || obj.user?.name || obj.owner?.id || 
         obj.persona?.name || ''
       ).trim();
       
-      // Extract and cache metadata (v0.5.9)
+      // v0.9.1 Analysis: Deep Metadata & Categorization Flags
       const msgText = obj.message?.text || '';
-      const hashtags = obj.message?.ranges?.map(r => r.entity?.name).filter(Boolean).join(' ') || '';
-      const combinedMeta = (msgText + ' ' + hashtags).trim();
+
+      // 1. Hashtags & Mentions from entity ranges (highly reliable) - Captured as searchable tags
+      const hashtags = obj.message?.ranges?.map(r => {
+        const e = r.entity;
+        if (!e) return null;
+        const name = e.name || '';
+        const idTag = e.id ? `[EntityID:${e.id}]` : '';
+        return `${name} ${idTag}`.trim();
+      }).filter(Boolean).join(' ') || '';
+      
+      // 2. Virtual Tags from Categorization Flags (Gaming, AI, Live)
+      const aiFlag = obj.ai_generated_detected_info?.was_detected_as_ai_generated ? '[AI-generated]' : '';
+      const aiSelfFlag = obj.ai_generated_self_disclosure_renderer ? '[Self-Disclosed AI]' : '';
+      const gamingFlag = obj.is_gaming_video ? '[Gaming]' : '';
+      const liveFlag = obj.is_live_streaming ? '[Live Broadcast]' : '';
+      
+      // 3. Caption Metadata (Auto-generated locales)
+      const captionLocale = obj.video?.video_available_captions_locales?.[0];
+      const creationMethod = captionLocale?.localized_creation_method ? `[${captionLocale.localized_creation_method}]` : '';
+      
+      // 4. Owner ID for alternative matching
+      const ownerIdTag = obj.owner?.id ? `[OwnerID:${obj.owner.id}]` : '';
+
+      // Combined Metadata String for tag matching
+      const combinedMeta = `${msgText} ${hashtags} ${aiFlag} ${aiSelfFlag} ${gamingFlag} ${liveFlag} ${creationMethod} ${ownerIdTag}`.trim();
+
+      // v0.9.1: Auto-log deep metadata to the Console [TEXT] mode for discovery when Debug is ON
+      if (SETTINGS.debugMode && videoId) {
+        const deepLog = `[DeepMeta] ID: ${videoId} | Creator: ${creatorName || 'Unknown'} | Tags: ${combinedMeta}`;
+        if (!STATS.discoveredTextStream.some(s => s.includes(videoId.slice(-6)))) {
+           STATS.discoveredTextStream.push(deepLog);
+           if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
+        }
+      }
 
       if (videoId) {
         if (creatorName) CREATOR_DATA_MAP.set(videoId, creatorName);
@@ -2693,7 +2867,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           }
           
           STATS.lastBlockedCreator = creatorName || 'Unknown';
-          const reason = isMetaMatch ? 'Meta' : (isInBlockedGenre ? 'Genre' : 'Creator');
+          const reason = isMetaMatch ? `Meta:${matchedTag}` : (isInBlockedGenre ? 'Genre' : 'Creator');
           addToLog(creatorName || 'Unknown', reason, 'network');
         }
         
