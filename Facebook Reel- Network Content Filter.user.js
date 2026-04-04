@@ -1665,6 +1665,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
   // Create/Update the on-screen debug indicator
   const updateUI = () => {
+    try {
     const btnStyle = 'background:#222; color:#0f4; border:1px solid #0f4; cursor:pointer; margin:2px; padding:2px 5px; font-size:10px;';
     const genreBtnBase = SETTINGS.genreDenseMode 
       ? 'cursor:pointer; margin:0; padding:1px 4px; font-size:14px; border:2px solid; font-weight:bold;'
@@ -2669,7 +2670,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     // Toggle visibility based on whether we are on a Reels page
-    ui.style.display = (win.location.href.includes('reel') ? 'block' : 'none');
+    const isReelContext = win.location.href.includes('reel') || (STATS.currentReelId && STATS.currentReelId !== 'none');
+    ui.style.display = isReelContext ? 'block' : 'none';
+    } catch (e) {
+      console.error('[FR-NCF] UI Render Failure:', e);
+    }
   };
 
   /**
@@ -3038,6 +3043,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    * Runs every frame to ensure HUD and Logs track movement instantly.
    */
   const syncReelIdentity = () => {
+    try {
     const activeReel = getActiveReel();
     const reelId = getReelId(activeReel);
 
@@ -3109,6 +3115,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           direction = '[BACK]';
       }
 
+      if (SETTINGS.debugMode) {
+          console.log(`[FR-NCF] Navigation Sync: Transition to ${effectiveId}. Triggering Rescan...`);
+          extractInitialReelPayload();
+      }
+
       logReelState(effectiveId, currentName, direction);
       
       // Update global stats
@@ -3119,12 +3130,14 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       
       updateUI();
     }
+    } catch (e) { console.error('[FR-NCF] syncReelIdentity Error:', e); }
   };
 
   /**
    * Phase 2: Throttled Skip Enforcement (v0.8.6)
    */
   const enforceBlocking = () => {
+    try {
     const activeReel = getActiveReel();
     const reelId = getReelId(activeReel);
     const media = activeReel?.querySelector('video, audio');
@@ -3215,6 +3228,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         STATS.authorRetryCount++;
       }
     }
+    } catch (e) { console.error('[FR-NCF] enforceBlocking Error:', e); }
   };
 
   // --- Performance Optimization: Targeted MutationObserver ---
@@ -3275,6 +3289,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   let lastMetadataScan = 0;
   
   const performCheck = () => {
+    try {
     const now = Date.now();
 
     // Periodically update metadata context outside of the UI loop
@@ -3297,6 +3312,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       enforceBlocking(); // Throttled skip logic
       lastCheckTime = now;
     }
+    } catch (e) { console.error('[FR-NCF] Fatal Loop Error:', e); }
 
     requestAnimationFrame(performCheck);
   };
