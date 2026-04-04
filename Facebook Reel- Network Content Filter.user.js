@@ -1225,6 +1225,7 @@
     managingGenre: null, // Name of the genre currently being managed
     animatingGenreName: null, // Track currently animating genre button
     managingMetaTags: false, // Formerly managingPrefixes
+    genreManagerPage: 0, // v0.9.1: Current page for genre manager pagination
     isConsoleOpen: false, // Toggle state for console HUD window (new v0.4.2)
     consoleLogs: [], // Store console logs for display (last 100)
     discoveredTextStream: [], // Live stream of discovered nearby/descriptive text (new v0.4.2)
@@ -1872,6 +1873,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
           menu.appendChild(createItem('Manage Creators', () => {
             STATS.managingGenre = gName;
+            STATS.genreManagerPage = 0; // Reset pagination on open
             STATS.isOptionsOpen = false;
             STATS.isConsoleOpen = false;
             updateUI();
@@ -1951,6 +1953,14 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
           if (target.id === 'fr-manager-close') {
             STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingMetaTags = false;
+            updateUI();
+          } else if (target.id === 'fr-btn-genre-prev') {
+            STATS.genreManagerPage = Math.max(0, STATS.genreManagerPage - 1);
+            updateUI();
+          } else if (target.id === 'fr-btn-genre-next') {
+            const creators = GENRE_DATA[STATS.managingGenre]?.creators || [];
+            const totalPages = Math.ceil(creators.length / 10);
+            STATS.genreManagerPage = Math.min(totalPages - 1, STATS.genreManagerPage + 1);
             updateUI();
           } else if (target.classList.contains('fr-manager-remove')) {
             const nameToRemove = target.getAttribute('data-name');
@@ -2068,13 +2078,30 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       const savedScrollTop = manager.scrollTop;
 
       if (STATS.managingGenre) {
-        const creators = GENRE_DATA[STATS.managingGenre]?.creators || [];
-        let listHtml = creators.map(c => `
+        const allCreators = GENRE_DATA[STATS.managingGenre]?.creators || [];
+        const itemsPerPage = 10;
+        const totalPages = Math.ceil(allCreators.length / itemsPerPage) || 1;
+
+        // Bound check for pagination in case items were removed
+        if (STATS.genreManagerPage >= totalPages) STATS.genreManagerPage = Math.max(0, totalPages - 1);
+        const start = STATS.genreManagerPage * itemsPerPage;
+        const pageCreators = allCreators.slice(start, start + itemsPerPage);
+
+        let listHtml = pageCreators.map(c => `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
             <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${c}</span>
             <button class="fr-manager-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button>
           </div>
         `).join('');
+
+        const mBtnStyle = 'background:#111; color:#0f4; border:1px solid #444; cursor:pointer; padding:2px 4px; font-size:10px;';
+        const paginationHtml = allCreators.length > itemsPerPage ? `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; border-top:1px solid #333; padding-top:5px;">
+            <button id="fr-btn-genre-prev" ${STATS.genreManagerPage === 0 ? 'disabled style="opacity:0.3; cursor:default; '+mBtnStyle+'"' : 'style="'+mBtnStyle+'"'}>< Prev</button>
+            <span style="font-size:9px; color:#aaa;">${STATS.genreManagerPage + 1}/${totalPages}</span>
+            <button id="fr-btn-genre-next" ${STATS.genreManagerPage >= totalPages - 1 ? 'disabled style="opacity:0.3; cursor:default; '+mBtnStyle+'"' : 'style="'+mBtnStyle+'"'} >Next ></button>
+          </div>
+        ` : '';
 
         manager.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #2196F3; padding-bottom:4px;">
@@ -2082,6 +2109,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
           </div>
           ${listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>'}
+          ${paginationHtml}
         `;
       } else if (STATS.managingMetaTags) {
         const metaTagsHtml = [...META_TEXT_TAGS].map(t => `
@@ -2156,9 +2184,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         Object.assign(consoleHud.style, {
           opacity: '0.97',
           position: 'fixed',
-          top: '3vh',
-          bottom: '3vh',
-          left: (mainRect.right + 20) + 'px',
           width: '400px',
           backgroundColor: 'rgba(10, 10, 10, 0.97)',
           color: '#00ff41',
@@ -2177,13 +2202,20 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         });
         document.body.appendChild(consoleHud);
 
+        // Initial default positioning
+        consoleHud.style.left = (mainRect.right + 20) + 'px';
+        consoleHud.style.top = '3vh';
+        consoleHud.style.bottom = '3vh';
+
         // Load saved console HUD position and size
-        if (STATS.consoleHudLeft) consoleHud.style.left = STATS.consoleHudLeft;
-        if (STATS.consoleHudTop) consoleHud.style.top = STATS.consoleHudTop;
-        if (STATS.consoleHudWidth) consoleHud.style.width = STATS.consoleHudWidth;
-        if (STATS.consoleHudHeight) consoleHud.style.height = STATS.consoleHudHeight;
-        if (STATS.consoleHudOpacity) consoleHud.style.opacity = STATS.consoleHudOpacity;
-        else consoleHud.style.opacity = '0.97'; // Default opacity
+        if (SETTINGS.consoleHudLeft) consoleHud.style.left = SETTINGS.consoleHudLeft;
+        if (SETTINGS.consoleHudTop) {
+          consoleHud.style.top = SETTINGS.consoleHudTop;
+          consoleHud.style.bottom = 'auto'; // Disable bottom constraint if top is saved
+        }
+        if (SETTINGS.consoleHudWidth) consoleHud.style.width = SETTINGS.consoleHudWidth;
+        if (SETTINGS.consoleHudHeight) consoleHud.style.height = SETTINGS.consoleHudHeight;
+        consoleHud.style.opacity = SETTINGS.consoleHudOpacity || '0.97';
 
         // Make console HUD draggable and resizable (moved after UI updates)
         // Note: Elements are queried after header-ui and resize handle are created/updated
@@ -2212,13 +2244,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         };
       }
 
-      // Only set default position if no saved position exists
-      if (!STATS.consoleHudLeft && !STATS.consoleHudTop) {
-        consoleHud.style.left = (mainRect.right + 20) + 'px';
-        consoleHud.style.top = '3vh';
-        consoleHud.style.bottom = '3vh';
-      }
-
       // Initialize structure if not present
       if (!consoleHud.querySelector('#fr-console-scroll')) {
         consoleHud.innerHTML = `
@@ -2233,11 +2258,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       // Update Header with drag handle and opacity slider
       consoleHud.querySelector('#fr-console-header-ui').innerHTML = `
-        <div id="fr-console-header-drag" style="cursor:move; flex:1; user-select:none;">
+        <div id="fr-console-header-drag" style="cursor:move; flex:1; user-select:none; padding-right:10px;">
           <strong style="color:#00ff41;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong>
-          <input type="range" id="fr-console-opacity-slider" min="20" max="100" value="${STATS.consoleHudOpacity ? parseInt(STATS.consoleHudOpacity * 100) : 97}" style="margin-left:10px; width:80px;">
         </div>
-        <div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <input type="range" id="fr-console-opacity-slider" min="20" max="100" value="${SETTINGS.consoleHudOpacity ? parseInt(SETTINGS.consoleHudOpacity * 100) : 97}" style="width:60px; cursor:pointer;">
           <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button>
           <button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:9px;">Clr</button>
           <button id="fr-console-close" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">X</button>
@@ -2251,12 +2276,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           const opacity = e.target.value / 100;
           consoleHud.style.opacity = opacity;
           SETTINGS.consoleHudOpacity = opacity;
-          saveObj('fr_ncf_settings', SETTINGS);
-          // Log opacity changes to console log tab
-          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
-            STATS.consoleLogs.unshift(`OPACITY: ${consoleHud.style.opacity} (slider=${e.target.value})`);
-            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
-          }
+          saveSettings();
         });
       }
 
@@ -2340,11 +2360,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           consoleHud.style.left = (initialLeftConsole + dx) + 'px';
           consoleHud.style.top = (initialTopConsole + dy) + 'px';
           consoleHud.style.bottom = 'auto'; // Override bottom positioning when dragging
-          // Log drag position to console log tab
-          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
-            STATS.consoleLogs.unshift(`DRAG: left=${consoleHud.style.left}, top=${consoleHud.style.top}, dx=${dx}, dy=${dy}`);
-            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
-          }
           e.preventDefault();
         });
 
@@ -2353,12 +2368,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           // Save position when dragging stops
           SETTINGS.consoleHudLeft = consoleHud.style.left;
           SETTINGS.consoleHudTop = consoleHud.style.top;
-          saveObj('fr_ncf_settings', SETTINGS);
-          // Log final drag position
-          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
-            STATS.consoleLogs.unshift(`DRAG END: left=${consoleHud.style.left}, top=${consoleHud.style.top}`);
-            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
-          }
+          saveSettings();
         });
       }
 
@@ -2383,11 +2393,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           let newHeight = Math.max(150, resizeStartHeightConsole + dy); // Minimum height 150px
           consoleHud.style.width = newWidth + 'px';
           consoleHud.style.height = newHeight + 'px';
-          // Log resize changes to console log tab
-          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
-            STATS.consoleLogs.unshift(`RESIZE: width=${consoleHud.style.width}, height=${consoleHud.style.height}, dx=${dx}, dy=${dy}`);
-            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
-          }
           e.preventDefault();
         });
 
@@ -2396,14 +2401,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           // Save size when resizing stops
           SETTINGS.consoleHudWidth = consoleHud.style.width;
           SETTINGS.consoleHudHeight = consoleHud.style.height;
-          saveObj('fr_ncf_settings', SETTINGS);
-          // Log final resize position
-          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
-            STATS.consoleLogs.unshift(`RESIZE END: width=${consoleHud.style.width}, height=${consoleHud.style.height}`);
-            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
-          }
+          saveSettings();
         });
       }
+    }
 
     // Dynamic HUD positioning and size based on minimization state
     Object.assign(ui.style, {
@@ -3032,4 +3033,4 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   requestAnimationFrame(performCheck);
 
   console.log('[FR-NCF] Initialized.');
-}
+})();
