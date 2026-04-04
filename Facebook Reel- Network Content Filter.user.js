@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.8.13
+// @version     0.9.0
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -244,7 +244,13 @@
   let isScrollingUp = false;
   let scrollBackTimeout;
   const SCROLL_BACK_THRESHOLD = 100; // pixels to consider as meaningful scroll-back
-  
+
+  // Console HUD drag/resize state (module-level to persist across updateUI calls)
+  let isDraggingConsole = false;
+  let dragStartXConsole, dragStartYConsole, initialLeftConsole, initialTopConsole;
+  let isResizingConsole = false;
+  let resizeStartWidthConsole, resizeStartHeightConsole, resizeStartXConsole, resizeStartYConsole;
+
   /**
    * Detects scroll direction to differentiate between natural scrolling and user scroll-back.
    * Allows graceful display of blocked content messages when user manually scrolls up.
@@ -307,15 +313,20 @@
   
   // Persistent stats and settings
   const PERSISTENT_STATS = loadObj('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0 });
-  const SETTINGS = loadObj('fr_ncf_settings', { 
-    hideCounts: false, 
-    hideCurr: false, 
-    hideLast: false, 
-    genreSortMode: 0, 
+  const SETTINGS = loadObj('fr_ncf_settings', {
+    hideCounts: false,
+    hideCurr: false,
+    hideLast: false,
+    genreSortMode: 0,
     genreDenseMode: false,
     dontKillMedia: false, // v0.8.8: Debug toggle to prevent DOM stripping
     debugMode: false,  // NEW: 0.4.2 - Debug mode for Metadata pattern discovery
-    analyticsEnabled: false  // NEW: 0.4.2 - Toggle auto-save of blocking analytics (off by default)
+    analyticsEnabled: false,  // NEW: 0.4.2 - Toggle auto-save of blocking analytics (off by default)
+    consoleHudLeft: '', // v0.9.0: Saved console HUD left position
+    consoleHudTop: '',  // v0.9.0: Saved console HUD top position
+    consoleHudWidth: '', // v0.9.0: Saved console HUD width
+    consoleHudHeight: '', // v0.9.0: Saved console HUD height
+    consoleHudOpacity: '' // v0.9.0: Saved console HUD opacity
   });
 
   const saveFilters = () => {
@@ -2166,6 +2177,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         });
         document.body.appendChild(consoleHud);
 
+        // Load saved console HUD position and size
+        if (STATS.consoleHudLeft) consoleHud.style.left = STATS.consoleHudLeft;
+        if (STATS.consoleHudTop) consoleHud.style.top = STATS.consoleHudTop;
+        if (STATS.consoleHudWidth) consoleHud.style.width = STATS.consoleHudWidth;
+        if (STATS.consoleHudHeight) consoleHud.style.height = STATS.consoleHudHeight;
+        if (STATS.consoleHudOpacity) consoleHud.style.opacity = STATS.consoleHudOpacity;
+        else consoleHud.style.opacity = '0.97'; // Default opacity
+
+        // Make console HUD draggable and resizable (moved after UI updates)
+        // Note: Elements are queried after header-ui and resize handle are created/updated
+
         consoleHud.onclick = (e) => {
           e.stopPropagation();
           const target = e.target.closest('button');
@@ -2177,20 +2199,25 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             if (STATS.consoleMode === 'text') STATS.discoveredTextStream = [];
             else if (STATS.consoleMode === 'reelid') STATS.reelIdLogs = [];
             else STATS.consoleLogs = [];
-            
+
             updateUI();
           } else if (target?.id === 'fr-console-mode-toggle') {
             // v0.6.4: Cycle through 3 console modes
             if (STATS.consoleMode === 'logs') STATS.consoleMode = 'text';
             else if (STATS.consoleMode === 'text') STATS.consoleMode = 'reelid';
             else STATS.consoleMode = 'logs';
-            
+
             updateUI();
           }
         };
       }
 
-      consoleHud.style.left = (mainRect.right + 20) + 'px';
+      // Only set default position if no saved position exists
+      if (!STATS.consoleHudLeft && !STATS.consoleHudTop) {
+        consoleHud.style.left = (mainRect.right + 20) + 'px';
+        consoleHud.style.top = '3vh';
+        consoleHud.style.bottom = '3vh';
+      }
 
       // Initialize structure if not present
       if (!consoleHud.querySelector('#fr-console-scroll')) {
@@ -2204,15 +2231,52 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       const scrollArea = consoleHud.querySelector('#fr-console-scroll');
       const wasPinned = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 50;
 
-      // Update Header
+      // Update Header with drag handle and opacity slider
       consoleHud.querySelector('#fr-console-header-ui').innerHTML = `
-        <strong style="color:#00ff41;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong>
+        <div id="fr-console-header-drag" style="cursor:move; flex:1; user-select:none;">
+          <strong style="color:#00ff41;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong>
+          <input type="range" id="fr-console-opacity-slider" min="20" max="100" value="${STATS.consoleHudOpacity ? parseInt(STATS.consoleHudOpacity * 100) : 97}" style="margin-left:10px; width:80px;">
+        </div>
         <div>
           <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button>
           <button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:9px;">Clr</button>
           <button id="fr-console-close" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">X</button>
         </div>
       `;
+
+      // Add opacity slider event listener (moved after header UI creation)
+      const opacitySlider = consoleHud.querySelector('#fr-console-opacity-slider');
+      if (opacitySlider) {
+        opacitySlider.addEventListener('input', (e) => {
+          const opacity = e.target.value / 100;
+          consoleHud.style.opacity = opacity;
+          SETTINGS.consoleHudOpacity = opacity;
+          saveObj('fr_ncf_settings', SETTINGS);
+          // Log opacity changes to console log tab
+          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
+            STATS.consoleLogs.unshift(`OPACITY: ${consoleHud.style.opacity} (slider=${e.target.value})`);
+            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
+          }
+        });
+      }
+
+      // Add resize handle to the console HUD (only if not already present)
+      let resizeHandle = consoleHud.querySelector('#fr-console-resize-handle');
+      if (!resizeHandle) {
+        resizeHandle = document.createElement('div');
+        resizeHandle.id = 'fr-console-resize-handle';
+        resizeHandle.style.cssText = `
+          position:absolute;
+          bottom:0;
+          right:0;
+          width:15px;
+          height:15px;
+          background:rgba(0,255,65,0.3);
+          cursor:se-resize;
+          z-index:10;
+        `;
+        consoleHud.appendChild(resizeHandle);
+      }
 
       // Update Summary
       consoleHud.querySelector('#fr-console-summary-ui').innerHTML = `
@@ -2230,15 +2294,15 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (wasPinned || scrollArea.innerHTML.includes('Waiting')) {
         let contentDisplay = '';
         if (STATS.consoleMode === 'text') {
-          contentDisplay = STATS.discoveredTextStream.slice(-60).map(text => 
+          contentDisplay = STATS.discoveredTextStream.slice(-60).map(text =>
             `<div style="margin:3px 0; padding:3px; background:#002200; border-left:2px solid #00cc00; padding-left:4px;">${text}</div>`
           ).join('') || '<div style="color:#666; padding:10px;">Waiting for human descriptions...</div>';
         } else if (STATS.consoleMode === 'reelid') {
-          contentDisplay = STATS.reelIdLogs.slice(-60).map(log => 
+          contentDisplay = STATS.reelIdLogs.slice(-60).map(log =>
             `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px; color:#ff00ff;">${log}</div>`
           ).join('') || '<div style="color:#666; padding:10px;">Waiting for ReelID transitions...</div>';
         } else {
-          contentDisplay = STATS.consoleLogs.slice(-60).map(log => 
+          contentDisplay = STATS.consoleLogs.slice(-60).map(log =>
             `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px;">${log}</div>`
           ).join('') || '<div style="color:#666; padding:10px;">No debug logs yet...</div>';
         }
@@ -2253,6 +2317,93 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     } else if (consoleHud) {
       consoleHud.remove();
     }
+
+    // Make console HUD draggable and resizable (moved after UI updates)
+    // Note: Elements are queried after header-ui and resize handle are created/updated
+    if (STATS.isConsoleOpen) {
+      const headerDrag = consoleHud.querySelector('#fr-console-header-drag');
+      if (headerDrag) {
+        headerDrag.addEventListener('mousedown', (e) => {
+          isDraggingConsole = true;
+          dragStartXConsole = e.clientX;
+          dragStartYConsole = e.clientY;
+          const rect = consoleHud.getBoundingClientRect();
+          initialLeftConsole = rect.left;
+          initialTopConsole = rect.top;
+          e.preventDefault();
+        });
+
+        document.addEventListener('mousemove', (e) => {
+          if (!isDraggingConsole) return;
+          const dx = e.clientX - dragStartXConsole;
+          const dy = e.clientY - dragStartYConsole;
+          consoleHud.style.left = (initialLeftConsole + dx) + 'px';
+          consoleHud.style.top = (initialTopConsole + dy) + 'px';
+          consoleHud.style.bottom = 'auto'; // Override bottom positioning when dragging
+          // Log drag position to console log tab
+          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
+            STATS.consoleLogs.unshift(`DRAG: left=${consoleHud.style.left}, top=${consoleHud.style.top}, dx=${dx}, dy=${dy}`);
+            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
+          }
+          e.preventDefault();
+        });
+
+        document.addEventListener('mouseup', () => {
+          isDraggingConsole = false;
+          // Save position when dragging stops
+          SETTINGS.consoleHudLeft = consoleHud.style.left;
+          SETTINGS.consoleHudTop = consoleHud.style.top;
+          saveObj('fr_ncf_settings', SETTINGS);
+          // Log final drag position
+          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
+            STATS.consoleLogs.unshift(`DRAG END: left=${consoleHud.style.left}, top=${consoleHud.style.top}`);
+            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
+          }
+        });
+      }
+
+      // Make console HUD resizable
+      const resizeHandle = consoleHud.querySelector('#fr-console-resize-handle');
+      if (resizeHandle) {
+        resizeHandle.addEventListener('mousedown', (e) => {
+          isResizingConsole = true;
+          resizeStartXConsole = e.clientX;
+          resizeStartYConsole = e.clientY;
+          const rect = consoleHud.getBoundingClientRect();
+          resizeStartWidthConsole = rect.width;
+          resizeStartHeightConsole = rect.height;
+          e.preventDefault();
+        });
+
+        document.addEventListener('mousemove', (e) => {
+          if (!isResizingConsole) return;
+          const dx = e.clientX - resizeStartXConsole;
+          const dy = e.clientY - resizeStartYConsole;
+          let newWidth = Math.max(200, resizeStartWidthConsole + dx);  // Minimum width 200px
+          let newHeight = Math.max(150, resizeStartHeightConsole + dy); // Minimum height 150px
+          consoleHud.style.width = newWidth + 'px';
+          consoleHud.style.height = newHeight + 'px';
+          // Log resize changes to console log tab
+          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
+            STATS.consoleLogs.unshift(`RESIZE: width=${consoleHud.style.width}, height=${consoleHud.style.height}, dx=${dx}, dy=${dy}`);
+            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
+          }
+          e.preventDefault();
+        });
+
+        document.addEventListener('mouseup', () => {
+          isResizingConsole = false;
+          // Save size when resizing stops
+          SETTINGS.consoleHudWidth = consoleHud.style.width;
+          SETTINGS.consoleHudHeight = consoleHud.style.height;
+          saveObj('fr_ncf_settings', SETTINGS);
+          // Log final resize position
+          if (STATS.isConsoleOpen && STATS.consoleMode === 'logs') {
+            STATS.consoleLogs.unshift(`RESIZE END: width=${consoleHud.style.width}, height=${consoleHud.style.height}`);
+            if (STATS.consoleLogs.length > 100) STATS.consoleLogs.pop();
+          }
+        });
+      }
 
     // Dynamic HUD positioning and size based on minimization state
     Object.assign(ui.style, {
@@ -2881,4 +3032,4 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   requestAnimationFrame(performCheck);
 
   console.log('[FR-NCF] Initialized.');
-})();
+}
