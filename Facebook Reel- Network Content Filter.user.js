@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.9.2
+// @version     0.9.3
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -236,6 +236,7 @@
 
   // --- Refactored State Management ---
   const BANNED_VIDEO_IDS = new Set();
+  const processedScripts = new WeakSet(); // v0.9.3: Track processed SJS scripts
   let lastSkippedId = null;
   const SESSION_HANDLED_IDS = new Set();
   const RECENT_SKIP_IDS = []; // Track last ~10 skipped reels to prevent skip-loop
@@ -938,17 +939,17 @@
         }
       });
     });
-
-    // SOURCE 9: Nearby Human Descriptions (Stream to HUD)
+    // SOURCE 9: Nearby Human Descriptions (Stream to HUD)  
+    // NOTE - please don't change this - it works well
     const parent = reelNode.parentElement;
-    if (SETTINGS.enableNearbyScanning && parent) {
+    if (parent) {
       const nearby = parent.querySelectorAll('div, span, p');
       nearby.forEach(el => {
-        if (el.contains(media || reelNode) || el.querySelector('button, a') || el.closest('.fr-ncf-placeholder')) return;
+        if (el.contains(media || reelNode) || el.querySelector('button, a')) return;
         const text = el.textContent?.trim();
         if (text && text.length > 8 && text.length < 300) {
           const isTag = isMetaTagMatch(text);
-          if (addDiscovery('nearby_text', text, isTag, el)) {
+          if (addDiscovery('nearby_text', text, isTag)) {
             // Live Stream to Console HUD
             const entry = `[nearby] • ${isTag ? 'MATCH' : 'TEXT'}: ${text.substring(0, 100)}`;
             if (!STATS.discoveredTextStream.includes(entry)) {
@@ -1027,9 +1028,16 @@
       const original = win.fbt._;
       win.fbt._ = function(string, args, options) {
         const result = original.apply(this, arguments);
-
-        if (typeof result === 'string' && isMetaTagMatch(result)) {
-          STATS.lastMetaContext = result;
+        
+        // v0.9.3: Redirect fbt discovery to stream instead of polluting active HUD
+        if (typeof result === 'string' && result.length > 5 && isMetaTagMatch(result)) {
+          const entry = `[FBT-Intercept] • TAG MATCH: ${result.substring(0, 100)}`;
+          if (!STATS.discoveredTextStream.includes(entry)) {
+            STATS.discoveredTextStream.push(entry);
+            if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
+            // Fallback: update HUD only if it's currently empty/searching
+            if (!STATS.lastMetaContext) { STATS.lastMetaContext = result; updateUI(); }
+          }
         }
         return result;
       };
@@ -1250,6 +1258,7 @@
     authorRetryCount: 0, // Track retries for unidentified creators
     statNum: 0, // Session reel counter
     lastSkippedVideoSrc: '', // Prevent loop on same media element
+    sessionStartTime: Date.now(), // v0.9.3: Track session start for bootstrap logic
     lastSkipTime: 0, // Track when we last attempted a skip
     lastMetaContext: null, // Tracks discovered metadata summary
     currentReelId: null, // Primary identity tracker for centered card (v0.6.0)
@@ -1980,6 +1989,24 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         });
         document.body.appendChild(manager);
         
+        // v0.9.3: Right-click rename for Meta Tags
+        manager.oncontextmenu = (e) => {
+          const metaTagSpan = e.target.closest('.fr-meta-tag-text');
+          if (!metaTagSpan) return;
+          e.preventDefault();
+          e.stopPropagation();
+          
+          const oldTag = metaTagSpan.getAttribute('data-tag');
+          const newTag = prompt(`Rename meta tag "${oldTag}" to:`, oldTag);
+          if (newTag && newTag !== oldTag) {
+            const enabled = META_TEXT_TAGS[oldTag];
+            delete META_TEXT_TAGS[oldTag];
+            META_TEXT_TAGS[newTag] = enabled;
+            saveFilters();
+            updateUI();
+          }
+        };
+
         // v0.9.1: Switched to onmousedown for secondary HUD reliability
         manager.onmousedown = (e) => {
           if (e.button !== 0) return; // Only process left-click
@@ -2223,7 +2250,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         const metaTagsHtml = Object.entries(META_TEXT_TAGS).map(([t, enabled]) => `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
             <input type="checkbox" class="fr-meta-tag-toggle" data-tag="${t}" ${enabled ? 'checked' : ''} style="margin-right:8px; cursor:pointer;">
-            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-size:9px; color:${enabled ? '#fff' : '#666'};">${t}</span>
+            <span class="fr-meta-tag-text" data-tag="${t}" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-size:9px; color:${enabled ? '#fff' : '#666'}; cursor:context-menu;" title="Right-click to rename">${t}</span>
             <button class="fr-meta-tag-remove" data-tag="${t}" style="${btnStyle} color:#ff4141; border-color:#411;">DEL</button>
           </div>
         `).join('');
@@ -2706,14 +2733,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    */
   const extractInitialReelPayload = () => {
     const scripts = document.querySelectorAll('script[type="application/json"][data-sjs]');
-    const MIN_LEN = 20000; // Lowered to be more inclusive of initial payloads
+    const MIN_LEN = 50000; // v0.9.3: Targeted threshold for primary SSR payloads
 
     if (SETTINGS.debugMode) console.log(`[FR-NCF] SJS Search: Found ${scripts.length} candidate scripts.`);
 
     for (const script of scripts) {
+      if (processedScripts.has(script)) continue;
+      processedScripts.add(script);
+
       const contentLen = parseInt(script.getAttribute('data-content-len') || '0');
       const rawContent = script.textContent;
-      const isRelay = rawContent.includes('ScheduledServerJS');
+      const isRelay = rawContent.includes('ScheduledServerJS') || rawContent.includes('RelayPrefetchedStreamCache');
 
       if (SETTINGS.debugMode) {
         console.log(`[FR-NCF] Script Check: len=${contentLen} (min=${MIN_LEN}), isRelay=${isRelay}`);
@@ -2727,7 +2757,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           // Deep search for "fields of interest"
           const videoData = findKeyDeep(payload, 'video') || findKeyDeep(payload, 'node');
           
-          if (videoData) {
+          if (videoData && typeof videoData === 'object') {
             if (SETTINGS.debugMode) {
               const topKeys = Object.keys(videoData).slice(0, 5).join(', ');
               STATS.discoveredTextStream.push(`[SJS-Success] Found video data (${contentLen}b). Keys: ${topKeys}`);
@@ -2753,6 +2783,39 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       }
     }
     return null;
+  };
+
+  /**
+   * v0.9.3: Ongoing SJS Payload Scanner.
+   * Catches metadata in script tags added via mutations during scrolling/hydration.
+   * Uses WeakSet to prevent redundant parsing of 100KB+ payloads.
+   */
+  const scanSJSPayloads = () => {
+    const scripts = document.querySelectorAll('script[type="application/json"][data-sjs]');
+    const MIN_LEN = 20000; // Catch segmented payloads as per discovery doc
+
+    scripts.forEach(script => {
+      if (processedScripts.has(script)) return;
+      processedScripts.add(script);
+
+      const contentLen = parseInt(script.getAttribute('data-content-len') || '0');
+      if (contentLen < MIN_LEN) return;
+      
+      const rawContent = script.textContent;
+      const isInteresting = rawContent.includes('ScheduledServerJS') || 
+                            rawContent.includes('RelayPrefetchedStreamCache') ||
+                            rawContent.includes('short_form_video_context') || 
+                            rawContent.includes('"User"') ||
+                            rawContent.includes('results');
+
+      if (isInteresting) {
+        try {
+          const payload = JSON.parse(rawContent);
+          processDataNode(payload);
+          if (SETTINGS.debugMode) console.log(`[FR-NCF] SJS Mutation caught: ${contentLen} bytes`);
+        } catch (e) {}
+      }
+    });
   };
 
   /**
@@ -2795,6 +2858,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const processDataNode = (obj) => {
     if (!obj || typeof obj !== 'object') return obj;
 
+    // v0.9.3: Identify if we are in the initial bootstrap phase to associate ID-less metadata with first reel
+    const isBootstrap = STATS.statNum === 0 || (Date.now() - STATS.sessionStartTime < 5000);
+
     // If this is an edge/node structure (common in FB GraphQL), recurse into the node
     if (obj.node && typeof obj.node === 'object') {
       obj.node = processDataNode(obj.node);
@@ -2808,9 +2874,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       obj.__typename === 'ShortFormVideoContext' ||
       obj.__typename === 'FBShortsReel' ||
       obj.__typename === 'ExploreFeedItem' ||
-      obj.__typename === 'ReelPlaybackItem' ||
+      obj.__typename === 'ReelPlaybackItem' || 
+      obj.__typename === 'User' ||
       obj.__typename === 'Audio' || 
-      obj.__typename === 'FBShortsAudio' || 
+      obj.__typename === 'FBShortsAudio' ||
       obj.__typename === 'Music' || 
       obj.__typename === 'MusicVideo' || 
       obj.__typename === 'Media' || 
@@ -2827,9 +2894,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // v0.9.1 Analysis: creator/owner data path priority
       const creatorName = (
         obj.owner?.name ||
+        obj.name || // v0.9.3: Direct name capture for User types
         obj.actors?.[0]?.name ||
         obj.author?.name || obj.video_owner?.name || 
-        obj.owner?.display_name || obj.user?.name || obj.owner?.id || 
+        obj.owner?.display_name || obj.user?.name || 
+        (obj.__typename === 'User' ? obj.id : null) || // Fallback ID for unidentified users
         obj.persona?.name || ''
       ).trim();
       
@@ -2871,12 +2940,29 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       }
 
       if (videoId) {
-        if (creatorName) CREATOR_DATA_MAP.set(videoId, creatorName);
+        if (creatorName && creatorName !== 'Unknown') CREATOR_DATA_MAP.set(videoId, creatorName);
         if (combinedMeta) METADATA_MAP.set(videoId, combinedMeta);
         
         // Maintain map sizes to prevent memory bloat
         if (CREATOR_DATA_MAP.size > 200) CREATOR_DATA_MAP.delete(CREATOR_DATA_MAP.keys().next().value);
         if (METADATA_MAP.size > 200) METADATA_MAP.delete(METADATA_MAP.keys().next().value);
+        
+        // v0.9.3: Proactively update registry and UI if this data belongs to the current reel
+        if (videoId === STATS.currentReelId) {
+           if (creatorName && creatorName !== 'Unknown') updateReelRegistry(videoId, creatorName);
+           if (combinedMeta) {
+             const entry = SESSION_REEL_REGISTRY.get(videoId);
+             if (entry) entry.meta = combinedMeta;
+             STATS.lastMetaContext = combinedMeta;
+           }
+        }
+      } else if (isBootstrap && (creatorName || combinedMeta)) {
+        // v0.9.3: Associate bootstrap metadata with current identity if no explicit ID is present
+        if (creatorName && creatorName !== 'Unknown') {
+          if (STATS.currentReelId) updateReelRegistry(STATS.currentReelId, creatorName);
+          STATS.activeCreatorName = creatorName;
+        }
+        if (combinedMeta && !STATS.lastMetaContext) STATS.lastMetaContext = combinedMeta;
       }
 
       if (ALLOWED_CREATORS.has(creatorName)) return obj;
@@ -3046,7 +3132,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const physicalId = (reelId && reelId !== 'searching') ? reelId : null;
     
     // v0.8.4 FIX: Prioritize physical presence (reelId) then URL to solve identity blindness
-    let effectiveId = physicalId || (urlId || (activeReel ? (reelId || 'searching') : 'none'));
+    let effectiveId = physicalId || urlId || (activeReel ? (reelId || 'searching') : 'none');
+    
+    // v0.9.3: Explicitly track ID changes to manage context cleanup
+    const idChanged = effectiveId !== STATS.currentReelId;
 
     // v0.8.12: Predictive Navigation (Session Sequence Map)
     // If we are blind but scrolling BACK, look up the registry for the previous session number
@@ -3064,7 +3153,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         }
     }
 
-    if (effectiveId !== 'none' && effectiveId !== STATS.currentReelId) {
+    if (effectiveId !== 'none' && idChanged) {
       // --- 0.7.9 Identity Handoff ---
       // Capture the ID of the reel we are leaving so the HUD can look back at the registry history.
       if (STATS.currentReelId && !['none', 'searching'].includes(STATS.currentReelId)) {
@@ -3077,14 +3166,20 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // 1. STATE SWAP
       STATS.currentReelId = effectiveId;
       
+      // v0.9.3: Proactive identity cleanup to prevent "metadata bleeding"
+      STATS.lastMetaContext = null;
+      cachedMetaContext = null;
+      cachedMetaContextId = effectiveId;
+      
       // v0.8.12: Proactive Container Stamping
       // Stamp the container IMMEDIATELY so it survives any future killVideos calls
       if (activeReel && effectiveId && /^\d+$/.test(effectiveId)) { activeReel.setAttribute('data-ncf-id', effectiveId); activeReel.setAttribute('data-video-id', effectiveId); }
       
       // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
       const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
-      // v0.8.11 Fix: Restore metadata from registry if available to prevent blindness
-      STATS.lastMetaContext = registryEntry?.meta || null;
+      
+      // v0.9.3: Restore stored data from registry or map to resolve "blindness"
+      if (!STATS.lastMetaContext) STATS.lastMetaContext = registryEntry?.meta || METADATA_MAP.get(effectiveId) || null;
 
       let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown') 
           ? registryEntry.name 
@@ -3294,6 +3389,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (now - lastCheckTime > 250) {
       hookConsole(); 
       hookFbt();
+      scanSJSPayloads(); // NEW: Process metadata from script tag mutations
       enforceBlocking(); // Throttled skip logic
       lastCheckTime = now;
     }
