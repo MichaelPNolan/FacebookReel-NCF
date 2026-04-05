@@ -27,7 +27,7 @@ The "Meta Text Tags" function as a "smoke test."
 - If `JSON.parse` is successful but `findKeyDeep` fails to find a specific video key, the raw string search for tags (e.g., `[AI-generated]`) often returns **TRUE**.
 - **Implication:** The data is present in the script, but the JSON structure has changed or the search depth (previously 10) was insufficient to reach the nested nodes.
 
-## 4. The "Identity Blindness" Gap
+## 4. The 2 forms of Reel Data to look for
 There is a fundamental difference between how the first reel loads and how subsequent reels load:
 
 1. **Initial Load (SSR):** Data is in static `<script>` tags. `extractInitialReelPayload` works here.
