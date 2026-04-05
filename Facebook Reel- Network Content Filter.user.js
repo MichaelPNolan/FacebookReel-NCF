@@ -111,6 +111,7 @@
   // --- SESSION REEL REGISTRY (v0.6.0) ---
   // Volatile session list of the last 200 reels seen. 
   // Ensures blocked reels retain their identity on scroll-back.
+  let initialReelAssociated = false; // v0.9.4: Prevent bootstrap data bleeding
   const SESSION_REEL_REGISTRY = new Map(); // id -> { name, isBlocked, timestamp }
   const MAX_REGISTRY_SIZE = 100; // Reduced from 200 to prevent memory issues
 
@@ -877,6 +878,10 @@
       if (!text || text.length < 3) return false;
       const cleanedText = text.replace(/\s+/g, ' ').trim();
       
+      // v0.9.4: Filter out metric clusters (e.g., 255K4.1K52K) or short numeric metric strings
+      const metricRegex = /(\d+(\.\d+)?[KMB]\d+)/i;
+      if (cleanedText.match(metricRegex) || (cleanedText.length < 12 && cleanedText.match(/^[\d.KMB]+$/i))) return false;
+
       // v0.9.3: Strict exclusion for script-injected placeholder text
       if (cleanedText.includes("preserve your focus") || 
           cleanedText.includes("REEL BLOCKED") || 
@@ -1026,15 +1031,20 @@
       });
     }
 
-    // Final Assembly (Top 3 longest strings for HUD)
+    // v0.9.4: Prioritize Tag matches and represent nearby text in HUD summary
     const metaSummary = discoveredTexts
-      .sort((a, b) => b.text.length - a.text.length)
-      .slice(0, 3)
+      .sort((a, b) => {
+        if (a.isTagMatch !== b.isTagMatch) return a.isTagMatch ? -1 : 1;
+        return b.text.length - a.text.length;
+      })
+      .slice(0, 4)
       .map(d => d.text)
       .join('\n');
 
     cachedMetaContext = metaSummary || null;
     cachedMetaContextId = nodeId;
+    // v0.9.4: Explicitly update global context for HUD display
+    if (cachedMetaContext) STATS.lastMetaContext = cachedMetaContext;
 
     // v0.8.11 Fix: Store metadata in registry to prevent "blindness" on scroll-back
     if (nodeId && SESSION_REEL_REGISTRY.has(nodeId)) {
@@ -1744,7 +1754,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                         
     const currentCreator = (resolvedName && !['Unknown', 'Searching...', 'none'].includes(resolvedName)) ? resolvedName : null;
     const displayCreator = currentCreator || (STATS.authorRetryCount > 0 ? 'Searching...' : 'Not Detected');
-    let titleText; // Declare once with let
+    let titleText = `R.Filter ${GM_info.script.version} (S:${STATS.scannedScriptsCount}) ✔️`; // v0.9.4: Declare with let
 
     let ui = document.getElementById('fr-ncf-overlay');
 
@@ -2650,7 +2660,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         ${minStatsHtml}`;
     } else {
     const genreKeys = Object.keys(GENRE_DATA);
-    titleText = `R.Filter ${GM_info.script.version} (S:${STATS.scannedScriptsCount}) ✔️`; // Assign value for non-minimized state
     if (SETTINGS.genreSortMode === 1) genreKeys.sort((a, b) => a.localeCompare(b));
     else if (SETTINGS.genreSortMode === 2) genreKeys.sort((a, b) => b.localeCompare(a));
 
@@ -2882,14 +2891,19 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       if (isInteresting) {
         STATS.scannedScriptsCount++;
-        if (SETTINGS.debugMode) STATS.discoveredTextStream.push(`[SJS-Scan] Processing high-interest chunk (${contentLen}b)...`);
-        if (SETTINGS.debugMode) console.log(`[FR-NCF] SJS Scan started for ${contentLen}b chunk.`);
-
+        if (SETTINGS.debugMode) {
+          STATS.discoveredTextStream.push(`[SJS-Scan] Processing high-interest chunk (${contentLen}b)...`);
+          console.log(`[FR-NCF] SJS Scan started for ${contentLen}b chunk.`);
+        }
         try {
           const payload = JSON.parse(rawContent);
           processDataNode(payload);
-          if (SETTINGS.debugMode) console.log(`[FR-NCF] SJS Mutation caught: ${contentLen} bytes`);
-        } catch (e) {}
+        } catch (e) {
+          if (SETTINGS.debugMode) console.error('[FR-NCF] SJS Parse Error:', e);
+        }
+      } else if (SETTINGS.debugMode && contentLen > 1000) {
+        // v0.9.4: Log why we skipped a chunk to satisfy debugging needs
+        STATS.discoveredTextStream.push(`[SJS-Skip] Chunk ${script.id || 'no-id'} excluded (${contentLen}b)`);
       }
     });
   };
@@ -2931,15 +2945,18 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   /**
    * Deeply scans an object for Reel/Video nodes and filters them.
    */
-  const processDataNode = (obj) => {
+  const processDataNode = (obj, parentVideoId = null) => {
     if (!obj || typeof obj !== 'object') return obj;
 
-    // v0.9.3: Identify if we are in the initial bootstrap phase to associate ID-less metadata with first reel
+    // v0.9.4: Propagate videoId context during recursion to solve ID-less child association
+    let currentVideoId = parentVideoId;
+
+    // Identify bootstrap phase to associate ID-less metadata with first reel
     const isBootstrap = STATS.statNum === 0 || (Date.now() - STATS.sessionStartTime < 5000);
 
     // If this is an edge/node structure (common in FB GraphQL), recurse into the node
     if (obj.node && typeof obj.node === 'object') {
-      obj.node = processDataNode(obj.node);
+      obj.node = processDataNode(obj.node, currentVideoId);
       return obj.node === null ? null : obj;
     }
 
@@ -2965,30 +2982,20 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     );
     
     if (isReel) {
-      const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
+      const videoId = obj.video_id || obj.id || obj.video_id_for_unit || currentVideoId || null;
+      if (videoId && /^\d+$/.test(videoId)) currentVideoId = videoId;
       
       // v0.9.1 Analysis: creator/owner data path priority
       const creatorName = (
         obj.owner?.name ||
-        obj.name || // v0.9.3: Direct name capture for User types
-        obj.actors?.[0]?.name ||
-        obj.author?.name || obj.video_owner?.name || 
-        obj.owner?.display_name || obj.user?.name || 
-        (obj.__typename === 'User' ? obj.id : null) || // Fallback ID for unidentified users
-        obj.persona?.name || ''
+        obj.name || // Direct capture for User types
+        obj.actors?.[0]?.name || obj.author?.name || obj.video_owner?.name || 
+        obj.owner?.display_name || obj.user?.name || ''
       ).trim();
-      
-      // v0.9.1 Analysis: Deep Metadata & Categorization Flags
-      const msgText = obj.message?.text || '';
 
-      // 1. Hashtags & Mentions from entity ranges (highly reliable) - Captured as searchable tags
-      const hashtags = obj.message?.ranges?.map(r => {
-        const e = r.entity;
-        if (!e) return null;
-        const name = e.name || '';
-        const idTag = e.id ? `[EntityID:${e.id}]` : '';
-        return `${name} ${idTag}`.trim();
-      }).filter(Boolean).join(' ') || '';
+      const msgText = obj.message?.text || '';
+      const hashtags = (obj.message?.ranges || []).map(r => r.entity?.name).filter(Boolean).map(t => `#${t}`).join(' ');
+
       
       // 2. Virtual Tags from Categorization Flags (Gaming, AI, Live)
       const tagString = (meta.tags || []).map(t => `#${t}`).join(' ');
@@ -2997,38 +3004,43 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       const gamingFlag = obj.is_gaming_video ? '[Gaming]' : '';
       
       // Combined Metadata String for tag matching
-      const combinedMeta = `${meta.caption || ''} ${tagString} ${aiFlag} ${aiSelfFlag} ${gamingFlag}`.trim();
+      const combinedMeta = `${msgText} ${hashtags} ${aiFlag} ${aiSelfFlag} ${gamingFlag}`.trim();
 
-      // v0.9.1: Auto-log deep metadata to the Console [TEXT] mode for discovery when Debug is ON
-      if (SETTINGS.debugMode && videoId) {
-        const deepLog = `[DeepMeta] ID: ${videoId} | Creator: ${creatorName || 'Unknown'} | Tags: ${combinedMeta}`;
-        if (!STATS.discoveredTextStream.some(s => s.includes(videoId.slice(-6)))) {
+      // v0.9.4: Enhanced identity logging for JSON discovery
+      if (SETTINGS.debugMode && currentVideoId) {
+        const deepLog = `[DeepMeta] ID: ${currentVideoId} | Creator: ${creatorName || 'Unknown'} | Tags: ${combinedMeta.substring(0, 50)}...`;
+        if (!STATS.discoveredTextStream.some(s => s.includes(currentVideoId) && s.length === deepLog.length)) {
            STATS.discoveredTextStream.push(deepLog);
            if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
         }
       }
 
-      if (videoId) {
-        if (creatorName && creatorName !== 'Unknown') CREATOR_DATA_MAP.set(videoId, creatorName);
-        if (combinedMeta) METADATA_MAP.set(videoId, combinedMeta);
+      if (currentVideoId && /^\d+$/.test(currentVideoId)) {
+        if (creatorName && creatorName !== 'Unknown') CREATOR_DATA_MAP.set(currentVideoId, creatorName);
+        if (combinedMeta) METADATA_MAP.set(currentVideoId, combinedMeta);
         
         // Maintain map sizes to prevent memory bloat
         if (CREATOR_DATA_MAP.size > 200) CREATOR_DATA_MAP.delete(CREATOR_DATA_MAP.keys().next().value);
         if (METADATA_MAP.size > 200) METADATA_MAP.delete(METADATA_MAP.keys().next().value);
         
         // v0.9.3: Proactively update registry and UI if this data belongs to the current reel
-        if (videoId === STATS.currentReelId) {
-           if (creatorName && creatorName !== 'Unknown') updateReelRegistry(videoId, creatorName);
+        if (currentVideoId === STATS.currentReelId) {
+           if (creatorName && creatorName !== 'Unknown') updateReelRegistry(currentVideoId, creatorName);
            if (combinedMeta) {
-             const entry = SESSION_REEL_REGISTRY.get(videoId);
+             const entry = SESSION_REEL_REGISTRY.get(currentVideoId);
              if (entry) entry.meta = combinedMeta;
              STATS.lastMetaContext = combinedMeta;
+             debouncedUpdateUI();
            }
         }
-      } else if (isBootstrap && (creatorName || combinedMeta)) {
-        // v0.9.3: Associate bootstrap metadata with current identity if no explicit ID is present
+      } else if (isBootstrap && !initialReelAssociated && (creatorName || combinedMeta)) {
+        // v0.9.4: Lock bootstrap association to the first reel only
         if (creatorName && creatorName !== 'Unknown') {
-          if (STATS.currentReelId) updateReelRegistry(STATS.currentReelId, creatorName);
+          if (STATS.currentReelId) {
+            updateReelRegistry(STATS.currentReelId, creatorName);
+            initialReelAssociated = true;
+            console.log(`[FR-NCF] Bootstrap Locked: ${creatorName}`);
+          }
           STATS.activeCreatorName = creatorName;
         }
         if (combinedMeta && !STATS.lastMetaContext) STATS.lastMetaContext = combinedMeta;
@@ -3069,7 +3081,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Recursively process nested objects
     for (const key in obj) {
       if (Object.prototype.hasOwnProperty.call(obj, key)) {
-        obj[key] = processDataNode(obj[key]);
+        obj[key] = processDataNode(obj[key], currentVideoId);
       }
     }
 
