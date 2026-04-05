@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.9.3
+// @version     0.9.4
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -115,7 +115,7 @@
   const MAX_REGISTRY_SIZE = 100; // Reduced from 200 to prevent memory issues
 
   // Unified registry management (v0.7.4: Merged updateReelRegistry and registerReel)
-  const updateReelRegistry = (reelId, creatorName, isBlocked = false) => {
+  const updateReelRegistry = (reelId, creatorName, isBlocked = false, blockReason = null) => {
       if (!reelId || reelId === 'searching' || reelId === 'none') return;
 
       // Prioritize network data if available
@@ -140,6 +140,7 @@
               entry.name = creatorName;
           }
           if (isBlocked) entry.isBlocked = true;
+          if (blockReason) entry.blockReason = blockReason;
           entry.timestamp = Date.now();
       } else {
           if (SESSION_REEL_REGISTRY.size >= MAX_REGISTRY_SIZE) {
@@ -150,6 +151,7 @@
           SESSION_REEL_REGISTRY.set(reelId, {
               name: creatorName || 'Unknown',
               isBlocked,
+              blockReason: blockReason || null,
               timestamp: Date.now(),
               statNum: null // Assigned when first logged
           });
@@ -167,11 +169,11 @@
       const entry = SESSION_REEL_REGISTRY.get(reelId);
       const currentName = creatorName || entry.name || 'Unknown';
 
-      // 1. Assign or retrieve persistent session number for this specific Reel
+      // v0.9.3: Assign or retrieve persistent session number for this specific Reel
       if (!entry.statNum) {
           STATS.statNum++;
           entry.statNum = STATS.statNum;
-      }
+      } else if (direction === '[BACK]') { console.log(`[FR-NCF] Navigation: Scrolled back to #${entry.statNum} (${reelId})`); }
       const assignedNum = entry.statNum;
 
       // 2. Prevent Spam: Check the very last log entry
@@ -212,8 +214,10 @@
 
       // 3. Navigation Logging: Only log if direction is provided AND it's different from the last event
       if (direction || status) {
-          if (isSameReelAsLastLog && lastLog.includes(direction)) return;
-
+          // v0.9.3: Relax navigation duplicate check to ensure BACK/NEXT transitions are always recorded
+          const isNavRepeat = isSameReelAsLastLog && direction && lastLog.includes(direction);
+          if (isNavRepeat && !status) return; 
+          
           const dirTag = direction ? `${direction} ` : '';
           
           // v0.8.4 Fix: More inclusive block detection for logging
@@ -647,6 +651,31 @@
   const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false) => {
     if (!container) return;
     
+    // v0.9.4: Strengthened Idempotency - Check for placeholder OR suppressive attribute.
+    // Prevents "secondary waves" of media killing if React re-renders partially.
+    const existingPlaceholder = container.querySelector('.fr-ncf-placeholder');
+    if (existingPlaceholder || container.hasAttribute('data-ncf-blocked')) {
+      if (isScrollBack) {
+        const scrollBackIndicator = existingPlaceholder.querySelector('.fr-ncf-scrollback-indicator');
+        if (!scrollBackIndicator) {
+          const indicator = document.createElement('div');
+          indicator.className = 'fr-ncf-scrollback-indicator';
+          indicator.style.cssText = 'position:absolute; top:10px; right:10px; background:#ff7a00; color:#fff; padding:4px 8px; border-radius:4px; font-size:11px; font-weight:bold;';
+          indicator.textContent = '↑ Scrolled Back';
+          existingPlaceholder.appendChild(indicator);
+        }
+      }
+      // Quick surgical cleanup if React re-spawned media elements behind our placeholder
+      const media = container.querySelectorAll('video, audio');
+      if (media.length > 0) {
+          media.forEach(m => {
+              try { m.pause(); m.src = ""; m.remove(); } catch(e) {}
+          });
+          console.log(`[FR-NCF] Surgical Cleanup: Suppressed ${media.length} re-spawned media elements.`);
+      }
+      return;
+    }
+
     // v0.8.13 Serious Refactor: Preserve Identity before destruction
     const currentId = getReelId(container) || STATS.currentReelId;
     
@@ -682,36 +711,9 @@
     killMediaSurgically(container);
 
     // Ensure identity is persistent on the container even if React tries to re-render interior nodes
-    if (currentId) container.setAttribute('data-video-id', currentId);
-
-    // v0.5.13: MutationObserver fail-safe to keep media dead if React re-inserts them
-    if (!container._ncfObserver) {
-      const observer = new MutationObserver((mutations) => {
-        for (const mutation of mutations) {
-          if (mutation.addedNodes.length > 0) {
-            killMediaSurgically(container);
-            break;
-          }
-        }
-      });
-      observer.observe(container, { childList: true, subtree: true });
-      container._ncfObserver = observer;
-    }
-
-    // If placeholder already exists, just update it if this is a scroll-back
-    const existingPlaceholder = container.querySelector('.fr-ncf-placeholder');
-    if (existingPlaceholder) {
-      if (isScrollBack) {
-        const scrollBackIndicator = existingPlaceholder.querySelector('.fr-ncf-scrollback-indicator');
-        if (!scrollBackIndicator) {
-          const indicator = document.createElement('div');
-          indicator.className = 'fr-ncf-scrollback-indicator';
-          indicator.style.cssText = 'position:absolute; top:10px; right:10px; background:#ff7a00; color:#fff; padding:4px 8px; border-radius:4px; font-size:11px; font-weight:bold;';
-          indicator.textContent = '↑ Scrolled Back';
-          existingPlaceholder.appendChild(indicator);
-        }
-      }
-      return;
+    if (currentId) {
+        container.setAttribute('data-video-id', currentId);
+        container.setAttribute('data-ncf-blocked', 'true');
     }
     
     // Find the genre that is blocking this creator (if any)
@@ -813,6 +815,17 @@
     if (nodeId && nodeId === cachedMetaContextId) {
       return cachedMetaContext;
     }
+    
+    // v0.9.3: If the reel is blocked, prioritize registry metadata and skip DOM scraping
+    const registryEntry = nodeId ? SESSION_REEL_REGISTRY.get(nodeId) : null;
+    if (registryEntry?.isBlocked) {
+      if (registryEntry.meta) {
+        cachedMetaContext = registryEntry.meta;
+        return registryEntry.meta;
+      }
+      // If we are blocked but have no meta stored, we still return null to prevent re-scraping the placeholder
+      return null;
+    }
 
     // v0.5.9: Start with metadata intercepted from network if available
     const networkMeta = nodeId && METADATA_MAP.get(nodeId);
@@ -832,6 +845,12 @@
     const addDiscovery = (source, text, isTagMatch) => {
       if (!text || text.length < 3) return false;
       const cleanedText = text.replace(/\s+/g, ' ').trim();
+      
+      // v0.9.3: Strict exclusion for script-injected placeholder text
+      if (cleanedText.includes("preserve your focus") || 
+          cleanedText.includes("REEL BLOCKED") || 
+          cleanedText.includes("Video and Audio elements have been removed")) return false;
+
       
       // Deduplicate nested elements (e.g., div textContent vs span textContent)
       if (seenTexts.has(cleanedText)) return false;
@@ -885,7 +904,11 @@
       'p[class*="subtitle"], p[class*="caption"], ' +
       'div[role="presentation"], div[aria-live="polite"]'
     );
-    dynamicText.forEach(el => {
+    
+    // v0.9.3: Filter out any elements belonging to our own placeholders
+    const validDynamicText = Array.from(dynamicText).filter(el => !el.closest('.fr-ncf-placeholder'));
+
+    validDynamicText.forEach(el => {
       // Skip interactive elements
       if (el.querySelector('button, a, input')) return;
       const text = el.textContent?.trim();
@@ -1146,8 +1169,9 @@
             if (isBannedId || isBlockedDirectly || isInBlockedGenre) {
               const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : 'Genre');
               const activeReel = entry.target;
+              const isScrollBack = ScrollStateManager.getState() === 'SCROLLING_UP';
               if (activeReel) {
-                showBlockedPlaceholder(activeReel, reason, currentCreator, true);
+                showBlockedPlaceholder(activeReel, reason, currentCreator, isScrollBack);
 
                 if (reason === 'Genre') {
                   for (const [genreName, genreData] of Object.entries(GENRE_DATA)) {
@@ -1161,7 +1185,7 @@
 
                 // Evaluate skip gate to ensure blocked content is actually skipped
                 // Use force=true to bypass scroll state checks when we know content is blocked
-                evaluateSkipGate(true);
+                if (!isScrollBack) evaluateSkipGate(true);
               }
             }
             debouncedUpdateUI();
@@ -1262,6 +1286,7 @@
     lastSkipTime: 0, // Track when we last attempted a skip
     lastMetaContext: null, // Tracks discovered metadata summary
     currentReelId: null, // Primary identity tracker for centered card (v0.6.0)
+    activeCreatorName: null, // v0.9.3: Primary name source for HUD to prevent transition bleeding
     currentVideoSrc: '', // Secondary track for media change detection
     log: [], // Store recent block/skip events
     isOptionsOpen: false, // Toggle state for the options HUD
@@ -1293,8 +1318,17 @@
   };
 
   const addToLog = (name, reason, blockMethod = 'unknown') => {
-    // v0.8.4: Explicit blocking messages for HUD activity log
-    const logMsg = `BLOCKED: ${name} (${reason})`;
+    // v0.9.4: Specificity Guard - Ensure "Genre" isn't logged if we have a specific name
+    let logReason = reason;
+    if (reason === 'Genre' && name) {
+        const specificGenre = Object.keys(GENRE_DATA).find(g => GENRE_DATA[g].blocked && GENRE_DATA[g].creators.includes(name));
+        if (specificGenre) logReason = specificGenre;
+    }
+
+    // v0.9.4: Duplicate prevention - Don't log the same block event twice for the same creator/reason
+    const logMsg = `BLOCKED: ${name} (${logReason})`;
+    if (STATS.log.length > 0 && STATS.log[0] === logMsg) return;
+
     STATS.log.unshift(logMsg);
     if (STATS.log.length > 5) STATS.log.pop();
 
@@ -1302,7 +1336,7 @@
     if (name && !['Unknown', 'none', 'Searching...'].includes(name)) STATS.lastBlockedCreator = name;
     
     // Track blocking method effectiveness
-    if (blockMethod === 'network' && reason === 'Network') STATS.blockMethodStats.network++;
+    if (blockMethod === 'network' && (reason === 'Network' || reason === 'network')) STATS.blockMethodStats.network++;
     else if (blockMethod === 'network' && reason === 'Creator') STATS.blockMethodStats.creator++;
     else if (blockMethod === 'network' && reason === 'Genre') STATS.blockMethodStats.genre++;
     else if (blockMethod === 'dom' && reason.includes('Genre')) STATS.blockMethodStats.domGenre++;
@@ -1312,7 +1346,7 @@
     // Add to detailed blocking history (keep last 100)
     STATS.blockedList.unshift({
       creator: name,
-      method: blockMethod + ':' + reason,
+      method: blockMethod + ':' + logReason,
       time: new Date().toLocaleTimeString()
     });
     if (STATS.blockedList.length > 100) STATS.blockedList.pop();
@@ -1682,8 +1716,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // v0.8.9 Fix: Robust Creator Resolution for HUD.
     // If the ID is in flux or the creator is unknown, we explicitly show "Searching..." 
     // to prevent "stuck" genre highlights from the previous reel.
-    const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
-    const resolvedName = (entry?.name && !['Unknown', 'Searching...', 'none'].includes(entry.name)) ? entry.name : getCachedCreator();
+    const entry = STATS.currentReelId ? SESSION_REEL_REGISTRY.get(STATS.currentReelId) : null;
+    
+    // v0.9.3: Prioritize activeCreatorName (hydrated during sync) or registry over cached DOM scraping
+    const resolvedName = (STATS.activeCreatorName && STATS.activeCreatorName !== 'Unknown') ? STATS.activeCreatorName : 
+                        ((entry?.name && !['Unknown', 'Searching...', 'none'].includes(entry.name)) ? entry.name : getCachedCreator());
+                        
     const currentCreator = (resolvedName && !['Unknown', 'Searching...', 'none'].includes(resolvedName)) ? resolvedName : null;
     const displayCreator = currentCreator || (STATS.authorRetryCount > 0 ? 'Searching...' : 'Not Detected');
 
@@ -3135,7 +3173,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     let effectiveId = physicalId || urlId || (activeReel ? (reelId || 'searching') : 'none');
     
     // v0.9.3: Explicitly track ID changes to manage context cleanup
-    const idChanged = effectiveId !== STATS.currentReelId;
+    let idChanged = effectiveId !== STATS.currentReelId;
 
     // v0.8.12: Predictive Navigation (Session Sequence Map)
     // If we are blind but scrolling BACK, look up the registry for the previous session number
@@ -3146,19 +3184,24 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             for (const [id, entry] of SESSION_REEL_REGISTRY.entries()) {
                 if (entry.statNum === targetNum) {
                     effectiveId = id;
+                    idChanged = effectiveId !== STATS.currentReelId;
                     console.log(`[FR-NCF] Predictive Identity: Determined ID ${id} via Sequence Map (#${targetNum})`);
                     break;
                 }
             }
         }
     }
+    
+    // v0.9.3: Clear active metadata context immediately when entering a 'searching' state to prevent bleeding
+    // v0.9.4: Only clear if we are genuinely in flux (not stationary on a known blocked container)
+    const isStationaryOnBlocked = !isScrollingUp && activeReel?.hasAttribute('data-ncf-blocked');
+    if (effectiveId === 'searching' && !isScrollingUp && !isStationaryOnBlocked && STATS.lastMetaContext) {
+        STATS.lastMetaContext = null;
+        STATS.activeCreatorName = null;
+        debouncedUpdateUI();
+    }
 
     if (effectiveId !== 'none' && idChanged) {
-      // --- 0.7.9 Identity Handoff ---
-      // Capture the ID of the reel we are leaving so the HUD can look back at the registry history.
-      if (STATS.currentReelId && !['none', 'searching'].includes(STATS.currentReelId)) {
-      }
-
       // v0.8.9: Immediate Cache Invalidation on transition to prevent stale data "blindness"
       const departingId = STATS.currentReelId;
       STATS.previousReelId = departingId;
@@ -3170,6 +3213,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       STATS.lastMetaContext = null;
       cachedMetaContext = null;
       cachedMetaContextId = effectiveId;
+      cachedCreator = null; // v0.9.3: Force fresh name lookup on ID change
       
       // v0.8.12: Proactive Container Stamping
       // Stamp the container IMMEDIATELY so it survives any future killVideos calls
@@ -3178,8 +3222,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
       const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
       
-      // v0.9.3: Restore stored data from registry or map to resolve "blindness"
-      if (!STATS.lastMetaContext) STATS.lastMetaContext = registryEntry?.meta || METADATA_MAP.get(effectiveId) || null;
+      // v0.9.3: Aggressively restore identity context from registry to resolve "blindness"
+      if (registryEntry) {
+          if (!STATS.lastMetaContext) STATS.lastMetaContext = registryEntry.meta || METADATA_MAP.get(effectiveId) || null;
+          if (registryEntry.name && registryEntry.name !== 'Unknown') STATS.activeCreatorName = registryEntry.name;
+      } else { STATS.activeCreatorName = null; }
 
       let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown') 
           ? registryEntry.name 
@@ -3245,11 +3292,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const currentCreator = STATS.isSkipping ? null : getCachedCreator();
     
     // Record current creator in registry for persistent identity
-    if (reelId && currentCreator) {
-      updateReelRegistry(reelId, currentCreator);
-      // Update logs if the name was previously unknown
-      logReelState(reelId, currentCreator);
-    }
+    const registryEntry = effectiveId ? SESSION_REEL_REGISTRY.get(effectiveId) : null;
 
     // --- PHASE 3: SKIP ENFORCEMENT (Gated) ---
     // CRITICAL GATE: Don't enforce skip while user is scrolling
@@ -3258,7 +3301,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     if (win.location.href.includes('reel') && currentCreator) {
-      const matchedGenre = Object.keys(GENRE_DATA).find(gName => 
+      const matchedGenre = (registryEntry?.blockReason && registryEntry.blockReason !== 'Genre') ? registryEntry.blockReason : Object.keys(GENRE_DATA).find(gName => 
         GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
       );
       const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
@@ -3268,10 +3311,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!shouldBlock) return;
 
       // Update registry with block status
-      if (reelId) updateReelRegistry(reelId, currentCreator, true);
+      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
+      if (reelId) updateReelRegistry(reelId, currentCreator, true, reason);
 
       // --- PHASE 1: BLOCKING ENFORCEMENT ---
-      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
       
       if (isScrollingUp) {
         if (activeReel) {
