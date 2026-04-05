@@ -342,3 +342,7 @@ This script is to help people fight against doomscrolling misinformation, distra
 **v0.3.12** - Previous version
 - Dedicated Prefix HUD for AI term management
 - Scroll-stability fixes for secondary HUD
+
+## Modular version
+❯ python3 -m http.server 8080  - to give access to the nfc-core.js, nfc-ui.js and nfc-config.js which were separated
+from the monolithic file version of 0.9.6
