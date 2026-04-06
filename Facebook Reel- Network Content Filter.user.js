@@ -2134,9 +2134,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           } else if (target.id === 'fr-btn-export') {
             const config = {
               creators: [...BLOCKED_CREATORS],
-              meta_tags: [...META_TEXT_TAGS],
+              meta_tags: META_TEXT_TAGS,
               allowed: [...ALLOWED_CREATORS],
               genres: GENRE_DATA,
+              settings: SETTINGS,
               version: GM_info.script.version
             };
             const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
@@ -2169,6 +2170,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                   }
                   if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
                   if (data.genres) saveObj('fr_ncf_genres', data.genres);
+                  if (data.settings) saveObj('fr_ncf_settings', data.settings);
                   alert('Configuration imported successfully! Reloading...');
                   win.location.reload();
                 } catch (err) {
