@@ -1,0 +1,8 @@
+# Ignore large documentation files or local temporary files
+"Facebook Reel Payload Discovery.md"
+
+# Ignore specific sensitive files
+dead_code.js
+
+# Ignore settings
+*.json

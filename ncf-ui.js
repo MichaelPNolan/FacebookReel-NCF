@@ -21,14 +21,11 @@ let isDraggingManager = false, dragStartXManager, dragStartYManager, initialLeft
 
 let globalUIListenersAttached = false;
 
-const flashGenreButton = (button) => {
-  if (!button) return;
-  const genreName = button.getAttribute('data-name');
-  STATS.animatingGenreName = genreName;
+const flashGenreButton = (genreName, callback) => {
+  STATS.animatingGenreName = genreName; updateUI();
   setTimeout(() => {
     STATS.animatingGenreName = null;
-    updateUI();
-    AnimationSequencer.animationComplete();
+    if (callback) callback();
   }, 1500);
 };
 
@@ -145,7 +142,7 @@ const updateUI = () => {
   const btnStyle = 'background:#222; color:#0f4; border:1px solid #0f4; cursor:pointer; margin:1px; padding:2px 5px; font-size:10px;';
   const genreBtnBase = SETTINGS.genreDenseMode ? 'cursor:pointer; margin:0; padding:1px 4px; font-size:14px; border:2px solid; font-weight:bold;' : 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
   const entry = STATS.currentReelId ? SESSION_REEL_REGISTRY.get(STATS.currentReelId) : null;
-  
+
   // v0.9.12: Stable Identity resolution for the HUD - prioritize activeCreatorName
   const resolvedName = STATS.activeCreatorName || ((entry?.name && !['Unknown', 'Searching...', 'none'].includes(entry.name)) ? entry.name : getCachedCreator());
   const currentCreator = (resolvedName && !['Unknown', 'Searching...', 'none', 'none'].includes(resolvedName)) ? resolvedName : null;
@@ -155,7 +152,13 @@ const updateUI = () => {
   if (!ui) {
     ui = document.createElement('div'); ui.id = 'fr-ncf-overlay';
     Object.assign(ui.style, { position: 'fixed', bottom: '100px', left: '20px', backgroundColor: 'rgba(15, 15, 15, 0.95)', color: '#00ff41', padding: '10px 15px', borderRadius: '6px', fontSize: '11px', zIndex: '2147483647', pointerEvents: 'auto', fontFamily: 'monospace', border: '1px solid #00ff41', maxHeight: 'calc(100vh - 150px)', overflowY: 'auto' });
-    const style = document.createElement('style'); style.textContent = `@keyframes fr-ncf-flash-red-blue { 0%, 33%, 66%, 100% { color: #2196F3; border-color: #2196F3; box-shadow: 0 0 20px rgba(33, 150, 243, 0.9); } 16%, 50%, 83% { color: #ff4141; border-color: #ff4141; box-shadow: 0 0 20px rgba(255, 65, 65, 0.9); } } .fr-ncf-flash-blocked { animation: fr-ncf-flash-red-blue 1.5s ease-in-out forwards !important; }`;
+    const style = document.createElement('style'); 
+    style.textContent = `
+      @keyframes fr-ncf-flash-red-blue { 0%, 20%, 40%, 60%, 80%, 100% { color: #2196F3; background: #111; border-color: #2196F3; } 10%, 30%, 50%, 70%, 90% { color: #ff4141; background: #2196F3; border-color: #ff4141; } } 
+      .fr-ncf-flash-blocked { animation: fr-ncf-flash-red-blue 1.5s ease-in-out forwards !important; }
+      .fr-ctx-item:hover { background: #00ff41 !important; color: #000 !important; }
+      .fr-genre-tag:hover, .fr-genre-toggle:hover { filter: brightness(1.2); }
+    `;
     document.head.appendChild(style);
 
     // Build the persistent HUD shell structure
@@ -207,40 +210,45 @@ const updateUI = () => {
       if (target.id === 'fr-btn-options-toggle') { STATS.isOptionsOpen = !STATS.isOptionsOpen; if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isConsoleOpen = false; } debouncedUpdateUI(); }
       else if (target.id === 'fr-btn-minimize') { STATS.isMinimized = true; debouncedUpdateUI(); }
       else if (target.id === 'fr-btn-restore') { STATS.isMinimized = false; debouncedUpdateUI(); }
+      else if (target.id === 'fr-btn-skip-action') { const v = getActiveMedia(); if (v) skipToNextReel(v, true); }
+      else if (target.id === 'fr-btn-allow-action') { const c = getCurrentCreatorFromDOM(); if (c) { ALLOWED_CREATORS.add(c); BLOCKED_CREATORS.delete(c); saveFilters(); updateUI(); } }
       else if (target.id === 'fr-btn-console-toggle') { STATS.isConsoleOpen = !STATS.isConsoleOpen; if (STATS.isConsoleOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isOptionsOpen = false; } debouncedUpdateUI(); }
       else if (target.id === 'fr-btn-block-action') {
-        const creator = getCurrentCreatorFromDOM();
+        const creator = STATS.activeCreatorName || getCurrentCreatorFromDOM();
         if (creator && confirm(`Block: "${creator}"?`)) {
-          BLOCKED_CREATORS.add(creator); saveFilters(); if (!SETTINGS.hideCounts) { STATS.blocked++; saveStats(); } STATS.lastBlockedCreator = creator; STATS.isSkipping = false; STATS.cachedCreator = null; debouncedUpdateUI();
+          BLOCKED_CREATORS.add(creator); saveFilters(); if (!SETTINGS.hideCounts) { STATS.blocked++; saveStats(); } STATS.lastBlockedCreator = creator; STATS.isSkipping = false; debouncedUpdateUI();
           const activeVideo = getActiveMedia(); if (STATS.currentReelId) { BANNED_VIDEO_IDS.add(STATS.currentReelId); evaluateSkipGate(true); } else { skipToNextReel(activeVideo); }
         }
       }
       else if (target.id === 'fr-btn-sort-action') { SETTINGS.genreSortMode = ((SETTINGS.genreSortMode || 0) + 1) % 3; saveSettings(); debouncedUpdateUI(); }
       else if (target.classList.contains('fr-genre-tag')) {
         const creator = getCurrentCreatorFromDOM();
+        if (!creator) return;
         const gName = target.getAttribute('data-name');
-        if (creator) {
-          const idx = GENRE_DATA[gName].creators.indexOf(creator);
-          if (idx > -1) {
-            GENRE_DATA[gName].creators.splice(idx, 1);
-          }
-          else {
+        const isMember = GENRE_DATA[gName].creators.includes(creator);
+
+        if (isMember) {
+          GENRE_DATA[gName].creators = GENRE_DATA[gName].creators.filter(c => c.toLowerCase() !== creator.toLowerCase());
+          saveFilters(); updateUI();
+        } else {
+          const proceedWithAdd = () => {
             GENRE_DATA[gName].creators.push(creator);
+            saveFilters();
             if (GENRE_DATA[gName].blocked) {
-              STATS.isSkipping = true;
               SESSION_HANDLED_IDS.add(STATS.currentReelId);
-              if (STATS.currentReelId) BANNED_VIDEO_IDS.add(STATS.currentReelId);
+              if (STATS.currentReelId) { 
+                BANNED_VIDEO_IDS.add(STATS.currentReelId); 
+                addToRecentSkips(STATS.currentReelId); 
+              }
               addToLog(creator, 'Genre');
-              AnimationSequencer.startAnimation();
-              flashGenreButton(target);
-              if (STATS.currentReelId) addToRecentSkips(STATS.currentReelId);
-              AnimationSequencer.queueSkipAction(() => {
-                const v = getActiveMedia();
-                if (v) skipToNextReel(v, true, STATS.currentReelId);
-              });
+              const v = getActiveMedia();
+              if (v) skipToNextReel(v, true, STATS.currentReelId);
             }
-          }
-          saveFilters(); if (!GENRE_DATA[gName]?.blocked) updateUI();
+            updateUI();
+          };
+
+          if (GENRE_DATA[gName].blocked) flashGenreButton(gName, proceedWithAdd);
+          else proceedWithAdd();
         }
       }
       else if (target.classList.contains('fr-genre-toggle')) { const gName = target.getAttribute('data-name'); GENRE_DATA[gName].blocked = !GENRE_DATA[gName].blocked; saveFilters(); updateUI(); }
@@ -249,8 +257,8 @@ const updateUI = () => {
       const genreTag = e.target.closest('.fr-genre-tag'); const statsArea = e.target.closest('#fr-stats-container');
       if (!genreTag && !statsArea) return; e.preventDefault();
       const oldMenu = document.getElementById('fr-ctx-menu'); if (oldMenu) oldMenu.remove();
-      const menu = document.createElement('div'); menu.id = 'fr-ctx-menu'; Object.assign(menu.style, { position:'fixed', top:`${e.clientY}px`, left:`${e.clientX}px`, backgroundColor:'#111', border:'1px solid #00ff41', zIndex:'2147483647', display:'flex', flexDirection:'column', padding:'2px' });
-      const createItem = (text, onClick) => { const item = document.createElement('button'); item.innerText = text; Object.assign(item.style, { background:'none', border:'none', color:'#00ff41', textAlign:'left', padding:'6px 12px', cursor:'pointer', fontSize:'11px' }); item.onclick = () => { onClick(); menu.remove(); }; return item; };
+      const menu = document.createElement('div'); menu.id = 'fr-ctx-menu'; Object.assign(menu.style, { position:'fixed', top:`${e.clientY}px`, left:`${e.clientX}px`, backgroundColor:'#0a0a0a', border:'1px solid #00ff41', zIndex:'2147483647', display:'flex', flexDirection:'column', padding:'2px', boxShadow: '0 4px 15px rgba(0,0,0,0.5)' });
+      const createItem = (text, onClick) => { const item = document.createElement('button'); item.className = 'fr-ctx-item'; item.innerText = text; Object.assign(item.style, { background:'none', border:'none', color:'#00ff41', textAlign:'left', padding:'8px 15px', cursor:'pointer', fontSize:'11px', transition: 'all 0.1s' }); item.onclick = () => { onClick(); menu.remove(); }; return item; };
       if (genreTag) {
         const gName = genreTag.getAttribute('data-name');
         menu.appendChild(createItem('Rename Genre', () => {
@@ -281,6 +289,8 @@ const updateUI = () => {
         updateUI();
       }));
       document.body.appendChild(menu);
+      const dismiss = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('mousedown', dismiss); } };
+      setTimeout(() => document.addEventListener('mousedown', dismiss), 10);
     };
     (document.body || win.document.documentElement).appendChild(ui);
   }
@@ -298,7 +308,7 @@ const updateUI = () => {
         width: SETTINGS.genreManagerWidth || '220px', height: SETTINGS.genreManagerHeight || '300px',
         backgroundColor: 'rgba(15, 15, 15, 0.98)', color: '#00ff41', padding: '10px',
         borderRadius: '6px', fontSize: '11px', zIndex: '2147483646',
-        fontFamily: 'monospace', border: '1px solid #2196F3',
+        fontFamily: 'monospace', border: '1px solid #00ff41',
         maxHeight: 'calc(100vh - 120px)', display: 'flex', flexDirection: 'column', overflow: 'hidden'
       });
       document.body.appendChild(manager);
@@ -334,6 +344,7 @@ const updateUI = () => {
             meta_tags: META_TEXT_TAGS,
             allowed: [...ALLOWED_CREATORS],
             genres: GENRE_DATA,
+            settings: SETTINGS,
             version: STATS.version
           };
           const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
@@ -370,6 +381,10 @@ const updateUI = () => {
                 if (data.genres) {
                   Object.keys(GENRE_DATA).forEach(k => delete GENRE_DATA[k]);
                   Object.assign(GENRE_DATA, data.genres);
+                }
+                if (data.settings) {
+                  Object.assign(SETTINGS, data.settings);
+                  saveSettings();
                 }
                 saveFilters();
                 alert('Configuration imported successfully! Reloading...');
@@ -454,7 +469,7 @@ const updateUI = () => {
       const creators = GENRE_DATA[STATS.managingGenre].creators;
       const items = 10;
       const total = Math.ceil(creators.length / items) || 1;
-      mHeader.innerHTML = `<strong style="color:#2196F3;">${STATS.managingGenre}</strong> <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">X</button>`;
+      mHeader.innerHTML = `<strong style="color:#0f4;">${STATS.managingGenre}</strong> <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">X</button>`;
       mContent.innerHTML = creators.slice(STATS.genreManagerPage * items, (STATS.genreManagerPage + 1) * items).map(c => `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
           <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${c}</span>
@@ -619,12 +634,21 @@ const updateUI = () => {
       genreButtonsContainer.innerHTML = '<div style="font-size:9px; color:#555; text-align:center; padding:5px;">No Genres Defined</div>';
     } else {
       const newGenreHtml = genreKeys.map(n => {
-          const isMatch = currentCreator && GENRE_DATA[n].creators.includes(currentCreator);
+          // Robust membership check (case-insensitive)
+          const isMember = currentCreator && GENRE_DATA[n].creators.some(c => c.toLowerCase() === currentCreator.toLowerCase());
+          const isBlocked = GENRE_DATA[n].blocked;
+
+          let btnBg = '#111', btnText = '#0f4', btnBorder = '#0f4';
+          if (isMember) {
+            if (isBlocked) { btnBg = '#2196F3'; btnText = '#ff4141'; btnBorder = '#ff4141'; }
+            else { btnText = '#2196F3'; btnBorder = '#2196F3'; }
+          }
+
           return `<div style="display:flex; align-items:center; margin-top:2px;">
-            <button class="fr-genre-tag ${n === STATS.animatingGenreName ? 'fr-ncf-flash-blocked' : ''}" data-name="${n}" style="${genreBtnBase} background:#111; flex:1; color:${isMatch?'#2196F3':'#0f4'}; border-color:${isMatch?'#2196F3':'#0f4'}">
+            <button class="fr-genre-tag ${n === STATS.animatingGenreName ? 'fr-ncf-flash-blocked' : ''}" data-name="${n}" style="${genreBtnBase} background:${btnBg}; flex:1; color:${btnText}; border-color:${btnBorder}">
               ${n} (${GENRE_DATA[n].creators.length})
             </button>
-            <button class="fr-genre-toggle" data-name="${n}" style="${genreBtnBase} background:${GENRE_DATA[n].blocked?'#411':'#111'}; color:${GENRE_DATA[n].blocked?'#ff4141':'#aaa'}; border-color:${GENRE_DATA[n].blocked?'#ff4141':'#444'}">
+            <button class="fr-genre-toggle" data-name="${n}" style="${genreBtnBase} background:${GENRE_DATA[n].blocked?'#411':'#111'}; color:${GENRE_DATA[n].blocked?'#ff4141':'#0f4'}; border-color:${GENRE_DATA[n].blocked?'#ff4141':'#0f4'}; opacity:${GENRE_DATA[n].blocked?'1':'0.7'}">
               ${GENRE_DATA[n].blocked?'BLOCKED':'BLOCK'}
             </button>
           </div>`;

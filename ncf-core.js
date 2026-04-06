@@ -36,34 +36,134 @@ const getCachedCreator = () => {
   return STATS.cachedCreator;
 };
 
-const updateReelRegistry = (id, name, blocked = false, reason = null) => {
-  if (!id || ['searching', 'none'].includes(id)) return;
-  if (CREATOR_DATA_MAP.has(id)) name = CREATOR_DATA_MAP.get(id);
-  if (!name || name === 'Unknown') { const r = getActiveReel(); if (getReelId(r) === id) name = getReelAuthor(r); }
-  if (!name || ['Unknown', 'Searching...'].includes(name)) return;
-  if (SESSION_REEL_REGISTRY.has(id)) { const e = SESSION_REEL_REGISTRY.get(id); if (name !== 'Unknown') e.name = name; if (blocked) e.isBlocked = true; e.timestamp = Date.now(); }
-  else {
-    if (SESSION_REEL_REGISTRY.size >= MAX_REGISTRY_SIZE) SESSION_REEL_REGISTRY.delete(SESSION_REEL_REGISTRY.keys().next().value);
-    SESSION_REEL_REGISTRY.set(id, {
-      name,
-      isBlocked: blocked,
-      blockReason: reason,
+// Unified registry management (v0.7.4: Merged updateReelRegistry and registerReel)
+const updateReelRegistry = (reelId, creatorName, isBlocked = false, blockReason = null) => {
+  if (!reelId || reelId === 'searching' || reelId === 'none') return;
+
+  // Prioritize network data if available
+  if (CREATOR_DATA_MAP.has(reelId)) {
+    creatorName = CREATOR_DATA_MAP.get(reelId);
+    console.log(`[FR-NCF] RegisterReel: Using network creator for ${reelId}: ${creatorName}`);
+  }
+
+  // Fallback to DOM scraping if network data is missing
+  if (!creatorName || creatorName === 'Unknown') {
+    const activeReel = getActiveReel();
+    // v0.9.5: Strict Identity Check - Only scrape name if container ID matches precisely
+    if (activeReel && getReelId(activeReel) === reelId) {
+      creatorName = getReelAuthor(activeReel);
+      if (creatorName && !['Unknown', 'Searching...'].includes(creatorName)) {
+        console.log(`[FR-NCF] RegisterReel: Using DOM creator for ${reelId}: ${creatorName}`);
+      }
+    }
+  }
+
+  if (!creatorName || ['Unknown', 'Searching...'].includes(creatorName)) return;
+
+  // Registry management with size constraints
+  if (SESSION_REEL_REGISTRY.has(reelId)) {
+    const entry = SESSION_REEL_REGISTRY.get(reelId);
+    if (creatorName && creatorName !== 'Unknown') {
+      entry.name = creatorName;
+    }
+    if (isBlocked) entry.isBlocked = true;
+    if (blockReason) entry.blockReason = blockReason;
+    entry.timestamp = Date.now();
+  } else {
+    if (SESSION_REEL_REGISTRY.size >= MAX_REGISTRY_SIZE) {
+      const oldestKey = SESSION_REEL_REGISTRY.keys().next().value;
+      SESSION_REEL_REGISTRY.delete(oldestKey);
+      console.log(`[FR-NCF] Registry: Removed oldest entry for ${oldestKey}`);
+    }
+    SESSION_REEL_REGISTRY.set(reelId, {
+      name: creatorName || 'Unknown',
+      isBlocked,
+      blockReason: blockReason || null,
       timestamp: Date.now(),
-      statNum: ++STATS.statNum
+      statNum: null // Assigned when first logged
     });
+    console.log(`[FR-NCF] Registry: Added ${reelId}: ${creatorName || 'Unknown'}`);
   }
 };
 
-const logReelState = (id, name = 'Unknown', dir = null, status = '') => {
-  if (!id || ['searching', 'none'].includes(id)) return;
-  if (!SESSION_REEL_REGISTRY.has(id)) updateReelRegistry(id, name);
-  const entry = SESSION_REEL_REGISTRY.get(id); const curName = name !== 'Unknown' ? name : entry.name;
+// Enhanced logging function with registry association
+const logReelState = (reelId, creatorName = 'Unknown', direction = null, status = '') => {
+  if (!reelId || reelId === 'searching' || reelId === 'none') return;
+
+  // Ensure registry entry exists before logging
+  if (!SESSION_REEL_REGISTRY.has(reelId)) updateReelRegistry(reelId, creatorName);
+
+  const entry = SESSION_REEL_REGISTRY.get(reelId);
+  const currentName = creatorName || entry.name || 'Unknown';
+
+  // v0.9.3: Assign or retrieve persistent session number for this specific Reel
+  if (!entry.statNum) {
+    STATS.statNum++;
+    entry.statNum = STATS.statNum;
+  } else if (direction === '[BACK]') { console.log(`[FR-NCF] Navigation: Scrolled back to #${entry.statNum} (${reelId})`); }
+  const assignedNum = entry.statNum;
+
+  // 2. Prevent Spam: Check the very last log entry
   const lastLog = STATS.reelIdLogs[STATS.reelIdLogs.length - 1];
-  if (status && lastLog?.includes(id)) { STATS.reelIdLogs[STATS.reelIdLogs.length-1] += ` [${status}]`; return; }
-  if (dir || status) {
-    STATS.reelIdLogs.push(`[#${entry.statNum}] ${dir||''} ${status} ID: ${id} | BY: ${curName}`);
+  const isSameReelAsLastLog = lastLog && lastLog.includes(`ID: ${reelId}`) && !lastLog.includes('[AUTOSKIP]');
+
+  // v0.8.7: Reliable status updates (AUTOSKIP) for high-speed transitions
+  if (status && isSameReelAsLastLog) {
+    let updatedLog = lastLog;
+    const statusTag = `[${status}]`;
+
+    if (!updatedLog.includes(statusTag)) {
+      const insertPos = updatedLog.indexOf('] ') + 2;
+      let addition = statusTag + ' ';
+
+      if (status === 'AUTOSKIP' && !updatedLog.includes('[BLOCKED]')) {
+        addition = '[BLOCKED] ' + addition;
+      }
+
+      updatedLog = updatedLog.slice(0, insertPos) + addition + updatedLog.slice(insertPos);
+      STATS.reelIdLogs[STATS.reelIdLogs.length - 1] = updatedLog;
+
+      // REINSTATED: Clear console feedback for skip events
+      console.log(`[FR-NCF] Skip Event: ${updatedLog}`);
+      debouncedUpdateUI();
+    }
+    return;
+  }
+
+  // If this is a heartbeat/identity update and we're already logging this reel, just update the name
+  if (!direction && !status && isSameReelAsLastLog) {
+    // v0.9.5: Stricter update to prevent stale name pollution in the ReelID console
+    if (currentName && !['Unknown', 'Searching...'].includes(currentName) &&
+      (lastLog.includes('Unknown') || lastLog.includes('Searching...'))) {
+      STATS.reelIdLogs[STATS.reelIdLogs.length - 1] = `[#${assignedNum}] ID: ${reelId} | [BY] ${currentName}`;
+      debouncedUpdateUI();
+    }
+    return;
+  }
+
+  // 3. Navigation Logging: Only log if direction is provided AND it's different from the last event
+  if (direction || status) {
+    // v0.9.3: Relax navigation duplicate check to ensure BACK/NEXT transitions are always recorded
+    const isNavRepeat = isSameReelAsLastLog && direction && lastLog.includes(direction);
+    if (isNavRepeat && !status) return;
+
+    const dirTag = direction ? `${direction} ` : '';
+
+    // v0.8.4 Fix: More inclusive block detection for logging
+    const isInBlockedGenre = currentName && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(currentName));
+    const isBlocked = BANNED_VIDEO_IDS.has(reelId) ||
+      entry.isBlocked ||
+      (!ALLOWED_CREATORS.has(currentName) && (BLOCKED_CREATORS.has(currentName) || isInBlockedGenre));
+
+    let statusTag = isBlocked ? '[BLOCKED] ' : '';
+    if (status === 'AUTOSKIP') statusTag = '[BLOCKED] [AUTOSKIP] ';
+
+    const logEntry = `[#${assignedNum}] ${dirTag}${statusTag}ID: ${reelId} | [BY] ${currentName}`;
+
     if (STATS.reelIdLogs.length > 200) STATS.reelIdLogs.shift();
-    // debouncedUpdateUI(); // DEBUG: Silencing log-triggered updates
+    STATS.reelIdLogs.push(logEntry);
+    console.log(`[FR-NCF] Reel Navigation: ${logEntry}`);
+    debouncedUpdateUI();
   }
 };
 
@@ -202,22 +302,47 @@ const filterRawResponse = (text) => {
   } catch (e) { return text; }
 };
 
+const getReelIdFromURL = () => {
+    const match = win.location.pathname.match(/\/reels?\/(\d+)\/?/);
+    return match ? match[1] : null;
+};
+
 const getReelId = (n) => {
   if (!n) return null;
-  const persistentId = n.getAttribute('data-ncf-id') || n.getAttribute('data-video-id');
-  if (persistentId && /^\d+$/.test(persistentId)) return persistentId;
-  const internalRef = n.querySelector('[data-ncf-id], .fr-ncf-placeholder, .fr-ncf-unblock-temp');
-  let id = internalRef?.getAttribute('data-ncf-id') || internalRef?.getAttribute('data-video-id');
-  if (!id || !/^\d+$/.test(id)) { id = n.getAttribute('data-id') || n.dataset?.videoid; }
+  
+  // Check for our persistent internal stamp
+  let id = n.getAttribute('data-ncf-id');
+  if (id && /^\d+$/.test(id)) return id;
+
+  // Strategy B: The DOM Attribute (The "React Fingerprint")
+  const video = n.querySelector('video');
+  id = video?.getAttribute('data-video-id') || n.id;
+  
+  // Strategy C: The "Context" Scan (Regex match in aria-label for 15-19 digits)
+  if (!id || !/^\d+$/.test(id)) {
+    const label = n.querySelector('[aria-label*="Reel"]')?.getAttribute('aria-label');
+    const match = label?.match(/\d{15,19}/);
+    id = match ? match[0] : null;
+  }
+
+  // Fallback: Extraction from links within the container
   if (!id || !/^\d+$/.test(id)) { const rLink = n.querySelector('a[href*="/reels/"]'); const match = rLink?.getAttribute('href')?.match(/\/reels\/(\d+)/); if (match) id = match[1]; }
+  
   if (id && /^\d+$/.test(id)) { n.setAttribute('data-ncf-id', id); return id; }
   return null;
 };
 
 const getReelAuthor = (n) => {
   if (!n) return null;
-  const a = n.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"]');
-  if (a) return a.getAttribute('aria-label').replace(/^(Reel|Video) by\s+/i, '').split('•')[0].trim();
+  // Priority 1: Accessibility labels (most accurate)
+  const aria = n.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"]');
+  if (aria) return aria.getAttribute('aria-label').replace(/^(Reel|Video) by\s+/i, '').split('•')[0].trim();
+  // Priority 2: Header links (fallback for newer UI)
+  const link = n.querySelector('h2 a[role="link"], span > a[role="link"][href*="/reels/"]');
+  if (link && link.textContent && !link.textContent.includes('·')) return link.textContent.trim();
+  // Priority 3: Deep search for author text near follow buttons
+  const followBtn = Array.from(n.querySelectorAll('div[role="button"]')).find(b => b.innerText?.includes('Follow'));
+  if (followBtn) { const parent = followBtn.parentElement; if (parent) return parent.innerText.split('\n')[0].trim(); }
   return null;
 };
 
@@ -279,7 +404,7 @@ const evaluateSkipGate = (force = false) => {
 
 const syncReelIdentity = () => {
   const reel = getActiveReel(); const id = getReelId(reel);
-  const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
+  const urlId = getReelIdFromURL();
   const effectiveId = id || urlId || (reel ? 'searching' : 'none');
 
   // v0.9.11: Sticky Identity Logic. 
@@ -288,24 +413,33 @@ const syncReelIdentity = () => {
   if (effectiveId !== 'none' && effectiveId !== 'searching' && effectiveId !== STATS.currentReelId) {
     const departing = STATS.currentReelId; STATS.currentReelId = effectiveId;
 
-    // Identity Swap: Clear metadata context only on confirmed movement
     STATS.lastMetaContext = null; 
-    STATS.activeCreatorName = null;
 
     scanSJSPayloads();
     const name = getCurrentCreatorFromDOM(); if (name !== 'Searching...') updateReelRegistry(effectiveId, name);
-    logReelState(effectiveId, name, (ScrollStateManager.getState() === 'UP' ? '[BACK]' : '[NEXT]'));
-    STATS.total++; saveStats(); // debouncedUpdateUI(); // DEBUG: Silencing identity-sync updates
+    STATS.activeCreatorName = name;
+    logReelState(effectiveId, name || 'Unknown', (ScrollStateManager.getState() === 'UP' ? '[BACK]' : '[NEXT]'));
+    STATS.total++; saveStats();
+  }
+
+  // Late discovery: If we are on a reel but name is missing, keep trying to resolve it
+  if (STATS.currentReelId && (!STATS.activeCreatorName || STATS.activeCreatorName === 'Searching...')) {
+    const lateName = getCurrentCreatorFromDOM();
+    if (lateName && lateName !== 'Searching...') {
+      STATS.activeCreatorName = lateName;
+      updateReelRegistry(STATS.currentReelId, lateName);
+      debouncedUpdateUI();
+    }
   }
 };
 
 const enforceBlocking = () => {
   const reel = getActiveReel(); const id = getReelId(reel);
   if (!id || id !== STATS.currentReelId) return;
+  if (!ScrollStateManager.canEvaluateSkip() || isRecentlySkipped(id)) return;
   const creator = getCachedCreator();
-  if (!ScrollStateManager.canEvaluateSkip()) return;
   const blocked = BANNED_VIDEO_IDS.has(id) || BLOCKED_CREATORS.has(creator) || Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creator));
-  if (blocked && !SESSION_HANDLED_IDS.has(id) && !isRecentlySkipped(id)) {
+  if (blocked && !SESSION_HANDLED_IDS.has(id)) {
     showBlockedPlaceholder(reel, 'Block', creator); addToLog(creator, 'Auto');
     const media = reel.querySelector('video, audio'); skipToNextReel(media, false, id);
   }
