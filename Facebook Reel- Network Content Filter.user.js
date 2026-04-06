@@ -145,7 +145,8 @@
               name: creatorName || 'Unknown',
               isBlocked,
               timestamp: Date.now(),
-              statNum: null // Assigned when first logged
+              statNum: null, // Assigned when first logged
+              discovered: new Set()
           });
           log(`Registry: Added ${reelId}: ${creatorName || 'Unknown'}`);
       }
@@ -764,9 +765,11 @@
    * Removed expensive React fiber traversal.
    * ENHANCED: Logs discovered text for Meta pattern analysis
    */
-  const findReelMetaContext = (reelNode, nodesToScan = [reelNode]) => {
+  const findReelMetaContext = (reelNode, nodesToScan = null) => {
     if (!reelNode) return null;
-    const nodeId = reelNode.id || reelNode.dataset.videoid || reelNode.getAttribute('data-video-id') || null;
+    const nodeId = getReelId(reelNode);
+    const registryEntry = nodeId ? SESSION_REEL_REGISTRY.get(nodeId) : null;
+    const scanRoots = nodesToScan || [reelNode];
     
     // Return cached result for same node
     if (nodeId && nodeId === cachedMetaContextId) {
@@ -788,7 +791,7 @@
      * Helper to add unique discovered text. Returns true if the text is new and valid.
      * Deduplicates nested tags by checking against seenTexts.
      */
-    const addDiscovery = (source, text, isTagMatch, reelIdForLog) => {
+    const addDiscovery = (source, text, isTagMatch, reelIdForLog, registryEntry) => {
       if (!text || text.length < 3) return false;
       const cleanedText = text.replace(/\s+/g, ' ').trim();
       
@@ -801,12 +804,19 @@
       seenTexts.add(cleanedText);
       discoveredTexts.push({ source, text: cleanedText, isTagMatch });
 
-      // Unique entry per Reel to allow "React" to trigger for every new video
       const entry = `[${reelIdForLog || 'INIT'}] ${source}: ${cleanedText.substring(0, 100)}${cleanedText.length > 100 ? '...' : ''}`;
-      if (!STATS.discoveredTextStream.includes(entry)) {
+      
+      let isNewForReel = true;
+      if (registryEntry) {
+        if (registryEntry.discovered.has(cleanedText)) isNewForReel = false;
+        else registryEntry.discovered.add(cleanedText);
+      }
+
+      if (isNewForReel && !STATS.discoveredTextStream.includes(entry)) {
         STATS.discoveredTextStream.push(entry);
         if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
         return true;
+
       }
       return false;
     };
@@ -820,8 +830,8 @@
         const label = el.getAttribute?.('aria-label');
         const title = el.getAttribute?.('title');
 
-        if (label) addDiscovery('[S1] aria-label', label, isMetaTagMatch(label));
-        if (title) addDiscovery('[S1] title', title, isMetaTagMatch(title));
+        if (label) addDiscovery('[S1] aria-label', label, isMetaTagMatch(label), nodeId, registryEntry);
+        if (title) addDiscovery('[S1] title', title, isMetaTagMatch(title), nodeId, registryEntry);
   }
 }
 
@@ -840,14 +850,14 @@
                              (trimmedId ? document.querySelector(`#${CSS.escape(trimmedId)}`) : null);
               
               if (target?.textContent) {
-                addDiscovery(`[S2] ${attr}`, target.textContent.trim(), isMetaTagMatch(target.textContent));
+                addDiscovery(`[S2] ${attr}`, target.textContent.trim(), isMetaTagMatch(target.textContent), nodeId, registryEntry);
               }
 
               setTimeout(() => {
                 const retry = document.getElementById(trimmedId) || 
                               (trimmedId ? document.querySelector(`#${CSS.escape(trimmedId)}`) : null);
                 if (retry?.textContent) {
-                  addDiscovery(`[S2 retry] ${attr}`, retry.textContent.trim(), isMetaTagMatch(retry.textContent));
+                  addDiscovery(`[S2 retry] ${attr}`, retry.textContent.trim(), isMetaTagMatch(retry.textContent), nodeId, registryEntry);
                 }
               }, 300);
             });
@@ -857,11 +867,14 @@
     }
 
     // SOURCE 3: Structural ARIA (cast wide net on container)
-    if (SETTINGS.metaSource3Enabled && nodesToScan && nodesToScan.length > 0) {
-      nodesToScan.forEach(root => {
+    if (SETTINGS.metaSource3Enabled && scanRoots) {
+      scanRoots.forEach(root => {
         if (root.nodeType !== Node.ELEMENT_NODE) return;
-        const allAria = root.querySelectorAll('[aria-label]:not([data-ncf-scanned]), [aria-description]:not([data-ncf-scanned])');
-      allAria.forEach(el => {
+        const selector = '[aria-label]:not([data-ncf-scanned]), [aria-description]:not([data-ncf-scanned])';
+        const targets = Array.from(root.querySelectorAll(selector));
+        if (root.matches?.(selector)) targets.push(root);
+
+        targets.forEach(el => {
         if (el === media) return;
         el.setAttribute('data-ncf-scanned', 'true'); // Mark as scanned
         const label = el.getAttribute('aria-label');
@@ -875,7 +888,7 @@
           // Filter out UI noise as requested
           if (["Shared with Public", "Previous items", "Next items", "Change Position", "Menu", "Change volume"].some(p => t.includes(p))) return;
 
-          const isNewDiscovery = addDiscovery(val === label ? '[S3] aria-label' : '[S3] aria-desc', t, isMetaTagMatch(t), nodeId);
+          const isNewDiscovery = addDiscovery(val === label ? '[S3] aria-label' : '[S3] aria-desc', t, isMetaTagMatch(t), nodeId, registryEntry);
           
           if (isNewDiscovery) {
             if (t === "React") STATS.isLiked = true;
@@ -892,95 +905,113 @@
     }
 
     // SOURCE 4: Dynamic Overlays & Subtitles (Scanning for specific classes and patterns)
-    if (SETTINGS.metaSource4Enabled) {
-    const dynamicText = reelNode.querySelectorAll(
-      'div[class*="subtitle"], div[class*="caption"], div[class*="overlay"], div[class*="text"], ' +
-      'span[class*="subtitle"], span[class*="caption"], span[class*="text"], ' +
-      'p[class*="subtitle"], p[class*="caption"], ' +
-      'div[role="presentation"], div[aria-live="polite"]'
-    );
-    dynamicText.forEach(el => {
-      // Skip interactive elements
-      if (el.querySelector('button, a, input')) return;
-      const text = el.textContent?.trim();
-      if (text && text.length > 3 && text.length < 1000) {
-        addDiscovery('[S4] dynamic_text', text, isMetaTagMatch(text));
-      }
-    });
+    if (SETTINGS.metaSource4Enabled && scanRoots) {
+      scanRoots.forEach(root => {
+        if (root.nodeType !== Node.ELEMENT_NODE) return;
+        const selector = 'div[class*="subtitle"]:not([data-ncf-scanned]), div[class*="caption"]:not([data-ncf-scanned]), ' +
+                         'div[class*="overlay"]:not([data-ncf-scanned]), div[class*="text"]:not([data-ncf-scanned]), ' +
+                         'span[class*="subtitle"]:not([data-ncf-scanned]), span[class*="caption"]:not([data-ncf-scanned]), ' +
+                         'span[class*="text"]:not([data-ncf-scanned]), p[class*="subtitle"]:not([data-ncf-scanned]), ' +
+                         'p[class*="caption"]:not([data-ncf-scanned]), div[role="presentation"]:not([data-ncf-scanned]), ' +
+                         'div[aria-live="polite"]:not([data-ncf-scanned])';
+        const targets = Array.from(root.querySelectorAll(selector));
+        if (root.matches?.(selector)) targets.push(root);
+
+        targets.forEach(el => {
+          el.setAttribute('data-ncf-scanned', 'true');
+          if (el.querySelector('button, a, input')) return;
+          const text = el.textContent?.trim();
+          if (text && text.length > 3 && text.length < 1000) addDiscovery('[S4] dynamic_text', text, isMetaTagMatch(text), nodeId, registryEntry);
+        });
+      });
     }
 
     // SOURCE 5: Source elements & SVG titles
-    if (SETTINGS.metaSource5Enabled) {
-    const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
-    extras.forEach(el => { // TODO: Add data-ncf-scanned to these elements
-      const text = (el.getAttribute('alt') || el.textContent)?.trim(); 
-      if (text) addDiscovery(`[S5] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text));
-    });
+    if (SETTINGS.metaSource5Enabled && scanRoots) {
+      scanRoots.forEach(root => {
+        if (root.nodeType !== Node.ELEMENT_NODE) return;
+        const selector = 'source:not([data-ncf-scanned]), svg title:not([data-ncf-scanned]), svg desc:not([data-ncf-scanned]), img[alt]:not([data-ncf-scanned])';
+        const targets = Array.from(root.querySelectorAll(selector));
+        if (root.matches?.(selector)) targets.push(root);
+
+        targets.forEach(el => {
+          el.setAttribute('data-ncf-scanned', 'true');
+          const text = (el.getAttribute('alt') || el.textContent)?.trim(); 
+          if (text) addDiscovery(`[S5] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text), nodeId, registryEntry);
+        });
+      });
     }
 
     // SOURCE 6: Data Attributes (Facebook's internal markers)
-    if (SETTINGS.metaSource6Enabled) {
-    reelNode.querySelectorAll('*:not([data-ncf-scanned])').forEach(el => { // TODO: Add data-ncf-scanned to these elements
-      for (const attr of el.attributes) {
-        if (attr.name.startsWith('data-')) {
-          const val = attr.value?.trim();
-          if (val && val.length > 20 && val.length < 500 && !val.includes('{')) {
-            addDiscovery('[S6+] data-any', val, isMetaTagMatch(val));
+    if (SETTINGS.metaSource6Enabled && scanRoots) {
+      scanRoots.forEach(root => {
+        if (root.nodeType !== Node.ELEMENT_NODE) return;
+        const targets = Array.from(root.querySelectorAll('*:not([data-ncf-scanned])'));
+        if (root.matches?.('*:not([data-ncf-scanned])')) targets.push(root);
+
+        targets.forEach(el => {
+          el.setAttribute('data-ncf-scanned', 'true');
+          for (const attr of el.attributes) {
+            if (attr.name.startsWith('data-')) {
+              const val = attr.value?.trim();
+              if (val && val.length > 20 && val.length < 500 && !val.includes('{')) {
+                addDiscovery('[S6+] data-any', val, isMetaTagMatch(val), nodeId, registryEntry);
+              }
+            }
           }
-        }
-      }
-    });
+        });
+      });
     }
 
     // SOURCE 7: Hidden Metadata Divs
-    if (SETTINGS.metaSource7Enabled) {
-    const hidden = reelNode.querySelectorAll('div[style*="display:none"]:not([data-ncf-scanned]), div[hidden]:not([data-ncf-scanned]), div[aria-hidden="true"]:not([data-ncf-scanned])'); // TODO: Add data-ncf-scanned to these elements
-    hidden.forEach(el => {
-      const text = el.textContent?.trim();
-      if (text && text.length > 10 && text.length < 1000 && !text.includes('{')) {
-        addDiscovery('[S7] hidden_meta', text, isMetaTagMatch(text));
-      }
-    });
+    if (SETTINGS.metaSource7Enabled && scanRoots) {
+      scanRoots.forEach(root => {
+        if (root.nodeType !== Node.ELEMENT_NODE) return;
+        const selector = 'div[style*="display:none"]:not([data-ncf-scanned]), div[hidden]:not([data-ncf-scanned]), div[aria-hidden="true"]:not([data-ncf-scanned])';
+        const targets = Array.from(root.querySelectorAll(selector));
+        if (root.matches?.(selector)) targets.push(root);
+
+        targets.forEach(el => {
+          el.setAttribute('data-ncf-scanned', 'true');
+          const text = el.textContent?.trim();
+          if (text && text.length > 10 && text.length < 1000 && !text.includes('{')) addDiscovery('[S7] hidden_meta', text, isMetaTagMatch(text), nodeId, registryEntry);
+        });
+      });
     }
 
     // SOURCE 8: Broad ARIA Search (ARIA references anywhere in container)
     // NEW: Attempt to find date-related information using TreeWalker
-    if (SETTINGS.metaSource8Enabled) {
-      const walker = document.createTreeWalker(
-        reelNode,
-        NodeFilter.SHOW_TEXT,
-        null,
-        false
-      );
-
-      let node;
-      while ((node = walker.nextNode())) {
-        const text = node.textContent?.trim();
-
-        if (!text) continue;
-
-        // Match relative or absolute dates
-        if (
-          /\b(\d+\s?(s|m|h|d|w|mo|y)\b)/i.test(text) ||   // 3d, 2h, etc.
-          /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(text) ||
-          /\b\d{4}\b/.test(text) // year // TODO: Add data-ncf-scanned to these elements
-        ) {
-          addDiscovery('[S8] date_text', text, isMetaTagMatch(text));
+    if (SETTINGS.metaSource8Enabled && scanRoots) {
+      scanRoots.forEach(root => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+        let node;
+        while ((node = walker.nextNode())) {
+          const text = node.textContent?.trim();
+          if (!text) continue;
+          if (
+            /\b(\d+\s?(s|m|h|d|w|mo|y)\b)/i.test(text) ||   // 3d, 2h, etc.
+            /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(text) ||
+            /\b\d{4}\b/.test(text) // year
+          ) {
+            addDiscovery('[S8] date_text', text, isMetaTagMatch(text), nodeId, registryEntry);
+          }
         }
-      }
+      });
     }
 
     // SOURCE 9: Nearby Human Descriptions (Stream to HUD)
-    if (SETTINGS.metaSource9Enabled) {
+    if (SETTINGS.metaSource9Enabled && scanRoots) {
       const parent = reelNode.parentElement;
-      if (parent) { // TODO: Add data-ncf-scanned to these elements
-        const nearby = parent.querySelectorAll('div, span, p');
+      if (parent) {
+        const selector = 'div:not([data-ncf-scanned]), span:not([data-ncf-scanned]), p:not([data-ncf-scanned])';
+        const nearby = parent.querySelectorAll(selector);
         nearby.forEach(el => {
           if (el.contains(media || reelNode) || el.querySelector('button, a')) return; 
+          el.setAttribute('data-ncf-scanned', 'true');
           const text = el.textContent?.trim();
           if (text && text.length > 8 && text.length < 300) {
             const isTag = isMetaTagMatch(text);
-            addDiscovery('[S9] nearby_text', text, isTag);
+            addDiscovery('[S9] nearby_text', text, isTag, nodeId, registryEntry);
           }
         });
       }
@@ -1007,7 +1038,7 @@
 
     cachedMetaContext = metaSummary || null;
     cachedMetaContextId = nodeId;
-    return { metaSummary, discoveredTexts };
+    return cachedMetaContext;
   };
 
   /**
@@ -2655,8 +2686,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }));
 
     if (newNodes.length > 0) {
-        const result = findReelMetaContext(activeReel, newNodes);
-        if (result?.metaSummary) STATS.lastMetaContext = result.metaSummary;
+        const summary = findReelMetaContext(activeReel, newNodes);
+        if (summary) STATS.lastMetaContext = summary;
         updateUI();
     }
   });
