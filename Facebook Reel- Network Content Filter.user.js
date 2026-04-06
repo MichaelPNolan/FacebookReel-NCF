@@ -431,8 +431,7 @@
     hideLast: false, 
     genreSortMode: 0, 
     genreDenseMode: false,
-    debugMode: false,  // NEW: 0.4.2 - Debug mode for Metadata pattern discovery
-    analyticsEnabled: false  // NEW: 0.4.2 - Toggle auto-save of blocking analytics (off by default)
+    debugMode: false  // NEW: 0.4.2 - Debug mode for Metadata pattern discovery
   });
 
   const saveFilters = () => {
@@ -1303,17 +1302,6 @@
     discoveredTextStream: [], // Live stream of discovered nearby/descriptive text (new v0.4.2)
     reelIdLogs: [], // NEW v0.6.4: Track ReelID transitions
     consoleMode: 'logs', // Toggle between 'logs', 'text', and 'reelid' view
-    // Analytics: Track blocking method effectiveness
-    blockMethodStats: {
-      network: 0, // GraphQL intercept (best - prevents download)
-      creator: 0, // Direct creator block via network
-      genre: 0, // Genre block via network
-      domCreator: 0, // Creator block via DOM (after load)
-      domGenre: 0, // Genre block via DOM (after load - wasteful)
-      retries: 0 // Skip retry attempts
-    },
-    blockedList: [], // Detailed list of what was blocked: {creator, method, time}
-    reelsSinceLastReport: 0, // Track for 20-reel report generation
     // Phase 1: Pattern Discovery (new in v0.4.2)
     patternFrequency: {}, // Track patterns: {"[TAG] Pattern": count, "[HUMAN] Pattern": count}
     sourceFrequency: {}, // Track which text sources yield content: {"source": count}
@@ -1329,97 +1317,7 @@
     // v0.7.8: Update lastBlockedCreator globally for the HUD LAST: field
     if (name && !['Unknown', 'none', 'Searching...'].includes(name)) STATS.lastBlockedCreator = name;
     
-    // Track blocking method effectiveness
-    if (blockMethod === 'network' && reason === 'Network') STATS.blockMethodStats.network++;
-    else if (blockMethod === 'network' && reason === 'Creator') STATS.blockMethodStats.creator++;
-    else if (blockMethod === 'network' && reason === 'Genre') STATS.blockMethodStats.genre++;
-    else if (blockMethod === 'dom' && reason.includes('Genre')) STATS.blockMethodStats.domGenre++;
-    else if (blockMethod === 'dom' && reason.includes('Creator')) STATS.blockMethodStats.domCreator++;
-    else if (reason.includes('RETRY') || reason.includes('Stuck')) STATS.blockMethodStats.retries++;
-    
-    // Add to detailed blocking history (keep last 100)
-    STATS.blockedList.unshift({
-      creator: name,
-      method: blockMethod + ':' + reason,
-      time: new Date().toLocaleTimeString()
-    });
-    if (STATS.blockedList.length > 100) STATS.blockedList.pop();
-    
     updateUI();
-  };
-
-  /**
-   * Generate analytics report showing which blocking methods actually work
-   */
-  const generateAnalyticsReport = () => {
-    const blockedByCreator = {};
-    STATS.blockedList.forEach(item => {
-      if (!blockedByCreator[item.creator]) {
-        blockedByCreator[item.creator] = [];
-      }
-      blockedByCreator[item.creator].push(item.method);
-    });
-
-    let detailedBlockList = 'DETAILED BLOCKED CONTENT:\n=============================\n';
-    Object.entries(blockedByCreator).forEach(([creator, methods]) => {
-      const methodCounts = {};
-      methods.forEach(m => {
-        methodCounts[m] = (methodCounts[m] || 0) + 1;
-      });
-      detailedBlockList += `${creator}:\n`;
-      Object.entries(methodCounts).forEach(([method, count]) => {
-        detailedBlockList += `  - ${method}: ${count}x\n`;
-      });
-    });
-
-    const report = `
-=== FACEBOOK REEL FILTER ANALYTICS REPORT === 
-Generated: ${new Date().toLocaleString()}
-Reels Analyzed: ${STATS.total}
-Total Blocked: ${STATS.blocked}
-Unique Creators Blocked: ${Object.keys(blockedByCreator).length}
-
-BLOCKING METHOD EFFECTIVENESS:
-=============================
-Network-Level Blocks (BEST - Prevents Download):
-  - GraphQL Intercept:               ${STATS.blockMethodStats.network} ✓
-  - Creator Direct (Network):        ${STATS.blockMethodStats.creator}
-  - Genre Direct (Network):          ${STATS.blockMethodStats.genre}
-  - Network Total:                   ${STATS.blockMethodStats.network + STATS.blockMethodStats.creator + STATS.blockMethodStats.genre}
-
-DOM-Level Blocks (AFTER LOAD - Inefficient):
-  - Creator DOM Block:               ${STATS.blockMethodStats.domCreator}
-  - Genre DOM Block:                 ${STATS.blockMethodStats.domGenre}
-  - DOM Total:                       ${STATS.blockMethodStats.domCreator + STATS.blockMethodStats.domGenre}
-
-Retry Attempts (Stuck Content):        ${STATS.blockMethodStats.retries}
-
-${detailedBlockList}
-
-ANALYSIS:
-=========
-Efficiency Breakdown:
-  ** Network (prevents download):    ${STATS.blockMethodStats.network} [BEST]
-  ** Early DOM (low waste):          ${STATS.blockMethodStats.creator + STATS.blockMethodStats.genre}
-  ** Wasteful (post-load):           ${STATS.blockMethodStats.domCreator + STATS.blockMethodStats.domGenre} [BAD]
-  ** Stuck/Retries:                  ${STATS.blockMethodStats.retries}
-
-KEY FINDINGS:
-=============
-Network Interception: ${STATS.blockMethodStats.network > 0 ? '✓ WORKING - GraphQL blocking is functional' : '✗ DEAD CODE? - No network-level blocks detected'} 
-DOM Blocking: ${STATS.blockMethodStats.domCreator + STATS.blockMethodStats.domGenre > 0 ? '• Working but wastes bandwidth (blocks after download)' : '• Not being triggered'}
-
-RECOMMENDATIONS:
-================
-1. If Network > 0: System is catching blocks at API level - GOOD
-2. If Network = 0: Suggests network interception may not match Facebook's current API
-3. High DOM blocks: Most blocks happen after load (Facebook may not expose creator in GraphQL)
-4. For testing: Enable console (F12) and watch for network filter logs
-
-Script Version: ✓ Working
-    `;
-    
-    return report;
   };
 
   /**
@@ -1486,29 +1384,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     `;
     
     return report;
-  };
-
-  /**
-   * Save analytics report to downloadable file every 20 reels (only if enabled)
-   */
-  const checkAndSaveAnalyticsReport = () => {
-    // Only track and auto-save if analytics is enabled
-    if (!SETTINGS.analyticsEnabled) return;
-    
-    STATS.reelsSinceLastReport++;
-    if (STATS.reelsSinceLastReport >= 20) {
-      const report = generateAnalyticsReport();
-      const blob = new Blob([report], { type: 'text/plain' });
-      const url = URL.createObjectURL(blob);
-      const a = win.document.createElement('a');
-      a.href = url;
-      a.download = `fb_reels_analytics_${new Date().toISOString().split('T')[0]}_${Date.now()}.txt`;
-      a.click();
-      URL.revokeObjectURL(url);
-      
-      log('Analytics report saved. Stats reset for next cycle.');
-      STATS.reelsSinceLastReport = 0;
-    }
   };
 
   /**
@@ -1918,7 +1793,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                          e.target.closest('#fr-set-hide-curr') ||
                          e.target.closest('#fr-set-hide-last') ||
                          e.target.closest('#fr-set-debug-mode') ||
-                         e.target.closest('#fr-set-analytics-enabled');
           if (!target) return;
 
           if (target.id === 'fr-manager-close') {
@@ -1994,17 +1868,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
               reader.readAsText(file);
             };
             fileInput.click();
-          } else if (target.id === 'fr-btn-analytics-report') {
-            // Generate and download analytics report on demand
-            const report = generateAnalyticsReport();
-            const blob = new Blob([report], { type: 'text/plain' });
-            const url = URL.createObjectURL(blob);
-            const a = win.document.createElement('a');
-            a.href = url;
-            a.download = `fb_reels_analytics_manual_${new Date().toISOString().split('T')[0]}_${Date.now()}.txt`;
-            a.click();
-            URL.revokeObjectURL(url);
-            flashError('Analytics report downloaded!');
           } else if (target.id === 'fr-btn-pattern-report') {
             // NEW: Generate and download pattern discovery report (Phase 1)
             const patternReport = generatePatternReport();
@@ -2021,11 +1884,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             SETTINGS.debugMode = !SETTINGS.debugMode;
             saveSettings();
             flashError(`Debug mode: ${SETTINGS.debugMode ? 'ON' : 'OFF'}`);
-          } else if (target.id === 'fr-set-analytics-enabled') {
-            // NEW: Toggle analytics auto-save (default off)
-            SETTINGS.analyticsEnabled = !SETTINGS.analyticsEnabled;
-            saveSettings();
-            flashError(`Analytics auto-save: ${SETTINGS.analyticsEnabled ? 'ON (every 20 reels)' : 'OFF'}`);
           }
           updateUI();
         };
@@ -2092,15 +1950,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             <input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''}>
             <span>🔍 Debug Mode</span>
           </div>
-          <div class="fr-option-row" id="fr-set-analytics-enabled">
-            <input type="checkbox" ${SETTINGS.analyticsEnabled ? 'checked' : ''}>
-            <span>📊 Auto-Save Analytics</span>
-          </div>
           <div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;" class="fr-btn-column">
              <button id="fr-btn-new-genre" class="fr-btn-main" style="width:100%;">+ New Genre</button>
              <button id="fr-btn-export" class="fr-btn-main" style="width:100%;">Export JSON</button>
              <button id="fr-btn-import" class="fr-btn-main" style="width:100%;">Import JSON</button>
-             <button id="fr-btn-analytics-report" class="fr-btn-main" style="width:100%; background:#166; border-color:#46f;">📊 Analytics</button>
              <button id="fr-btn-pattern-report" class="fr-btn-main" style="width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button>
           </div>
         `;
@@ -2615,7 +2468,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         saveStats(); 
       }
       
-      checkAndSaveAnalyticsReport();
       updateUI();
 
       // React Sync: Force follow-up scans to catch delayed DOM updates
