@@ -23,7 +23,7 @@
 (() => {
   'use strict';
 
-  const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);color:#0f4;padding:10px 15px;border-radius:6px;font:11px monospace;border:1px solid #0f4;box-shadow:0 0 15px rgba(0,255,65,.3);overflow-y:auto;z-index:2147483647;pointer-events:auto}#fr-ncf-overlay{bottom:100px;left:20px;opacity:.6;max-height:calc(100vh - 150px)}#fr-ncf-overlay.minimized{bottom:20px;width:180px;max-height:none;overflow-y:hidden}#fr-secondary-hud{position:fixed;bottom:100px;width:200px;z-index:2147483646;background:rgba(15,15,15,.95);color:#0f4;padding:10px;border-radius:6px;font:11px monospace;border:1px solid #2196F3;box-shadow:0 0 15px rgba(33,150,243,.3);max-height:calc(100vh - 150px);overflow-y:auto}#fr-console-hud{position:fixed;top:3vh;bottom:3vh;width:400px;z-index:2147483645;background:rgba(10,10,10,.97);color:#0f4;padding:10px;border-radius:6px;font:10px monospace;border:1px solid #0f4;box-shadow:0 0 20px rgba(0,255,65,.3);display:flex;flex-direction:column;overflow:hidden;word-wrap:break-word;white-space:pre-wrap;opacity:.97}.fr-btn-main{background:#222;color:#0f4;border:1px solid #0f4;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-mini{background:#111;color:#0f4;border:1px solid #444;cursor:pointer;padding:0 4px;font-size:10px;line-height:1.2;height:18px}.fr-genre-tag,.fr-genre-toggle{cursor:pointer;border:2px solid;font-weight:700;background:#111;color:#0f4;margin:2px;padding:2px 4px;font-size:9px}.fr-genre-dense .fr-genre-tag,.fr-genre-dense .fr-genre-toggle{margin:0;padding:1px 4px;font-size:14px}.fr-genre-tag.managing{color:#ff0;border-color:#ff0;box-shadow:0 0 10px rgba(255,255,0,.4)}.fr-genre-tag.match{color:#2196F3;border-color:#2196F3}.fr-genre-tag.blocked{color:#ff4141;border-color:#ff4141}.fr-genre-tag.match.blocked{color:#ff4141;border-color:#2196F3;box-shadow:0 0 15px rgba(33,150,243,.8)}.fr-genre-toggle.blocked{background:#411}.fr-ncf-placeholder{position:absolute;top:0;left:0;width:100%;height:100%;background:#0a0a0a;color:#e4e6eb;display:flex;flex-direction:column;justify-content:center;align-items:center;z-index:100;font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;padding:30px;box-sizing:border-box;border:1px solid #333}.fr-ncf-placeholder .shield{font-size:64px;margin-bottom:20px;filter:drop-shadow(0 0 10px rgba(255,65,65,.3))}.fr-ncf-placeholder .title{font-size:24px;font-weight:800;color:#ff4141;margin-bottom:15px;letter-spacing:.5px}.fr-ncf-placeholder .meta-row{font-size:14px;color:#b0b3b8;margin-bottom:8px}.fr-ncf-placeholder .meta-row strong{color:#e4e6eb}.fr-ncf-placeholder .desc-box{font-size:13px;line-height:1.5;color:#8a8d91;max-width:320px;background:rgba(255,255,255,.05);padding:15px;border-radius:8px}.fr-ncf-placeholder .footer-note{margin-top:15px;font-size:11px;color:#8a8d91}.fr-ncf-unblock-temp{background:#1877f2;border:none;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px}.fr-ncf-untag-genre{background:#444;border:1px solid #666;color:#eee;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px;white-space:nowrap}.fr-ncf-scrollback-indicator{position:absolute;top:10px;right:10px;background:#ff7a00;color:#fff;padding:4px 8px;border-radius:4px;font-size:11px;font-weight:700}@keyframes fr-ncf-flash-red-blue{0%,33%,66%,100%{color:#2196F3;border-color:#2196F3;box-shadow:0 0 20px rgba(33,150,243,.9)}16%,50%,83%{color:#ff4141;border-color:#ff4141;box-shadow:0 0 20px rgba(255,65,65,.9)}}.fr-ncf-flash-blocked{animation:fr-ncf-flash-red-blue 1.5s ease-in-out forwards!important}#fr-ctx-menu{position:fixed;background:#111;border:1px solid #0f4;z-index:2147483647;display:flex;flex-direction:column;padding:2px;box-shadow:5px 5px 15px rgba(0,0,0,.5)}.fr-ctx-item{background:none;border:none;color:#0f4;text-align:left;padding:6px 12px;cursor:pointer;font:11px monospace}.fr-ctx-item:hover{background:#222}#fr-console-scroll{font-size:9px;flex:1;overflow-y:auto;scroll-behavior:auto;border:1px solid #002200;background:rgba(0,5,0,.5)}.fr-log-text-entry{margin:3px 0;padding:3px;background:#002200;border-left:2px solid #00cc00;padding-left:4px}.fr-log-id-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px;color:#f0f}.fr-log-debug-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px}.fr-stats-container{cursor:context-menu;border-bottom:1px solid #222;margin-bottom:4px;padding-bottom:2px}.fr-log-container{margin-top:8px;border-top:1px solid #333;padding-top:5px;height:85px;overflow:hidden;box-sizing:border-box}.fr-log-entry{font-size:9px;color:#ff0;height:12px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fr-secondary-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid #2196F3;padding-bottom:4px}.fr-secondary-header.meta{border-bottom-color:#ff0}.fr-secondary-item{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;border-bottom:1px solid #222;padding:2px 0}.fr-secondary-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.fr-console-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:2px solid #0f4;padding-bottom:4px}.fr-console-summary{color:#0f4;margin-bottom:8px;padding:4px;background:#001a00;border-left:2px solid #0f4;font-size:9px}.fr-console-summary.paused{color:#ff9800;border-left-color:#ff9800}.fr-meta-section{margin-top:8px;border-top:1px solid #333;padding-top:5px;display:flex;align-items:center;gap:8px}.fr-meta-display{color:#fff;font-size:9px;font-style:italic;line-height:1.2;white-space:pre-wrap;max-width:min(25vw,350px);overflow-wrap:break-word;margin-top:2px}.fr-option-row{display:flex;align-items:center;margin-bottom:5px;cursor:pointer}.fr-option-row input{pointer-events:none;margin-right:8px}.fr-placeholder-overlay{font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;color:#e4e6eb;display:flex;flex-direction:column;align-items:center}`;
+  const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);color:#0f4;padding:10px 15px;border-radius:6px;font:11px monospace;border:1px solid #0f4;box-shadow:0 0 15px rgba(0,255,65,.3);overflow-y:auto;z-index:2147483647;pointer-events:auto}#fr-ncf-overlay{bottom:100px;left:20px;opacity:.6;max-height:calc(100vh - 150px)}#fr-ncf-overlay.minimized{bottom:20px;width:180px;max-height:none;overflow-y:hidden}#fr-secondary-hud{position:fixed;bottom:100px;width:200px;z-index:2147483646;background:rgba(15,15,15,.95);color:#0f4;padding:10px;border-radius:6px;font:11px monospace;border:1px solid #2196F3;box-shadow:0 0 15px rgba(33,150,243,.3);max-height:calc(100vh - 150px);overflow-y:auto}#fr-console-hud{position:fixed;top:3vh;bottom:3vh;width:400px;z-index:2147483645;background:rgba(10,10,10,.97);color:#0f4;padding:10px;border-radius:6px;font:10px monospace;border:1px solid #0f4;box-shadow:0 0 20px rgba(0,255,65,.3);display:flex;flex-direction:column;overflow:hidden;word-wrap:break-word;white-space:pre-wrap;opacity:.97}.fr-btn-main{background:#222;color:#0f4;border:1px solid #0f4;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-danger{background:#222;color:#ff4141;border:1px solid #ff4141;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-mini{background:#111;color:#0f4;border:1px solid #444;cursor:pointer;padding:0 4px;font-size:10px;line-height:1.2;height:18px}.fr-genre-tag,.fr-genre-toggle{cursor:pointer;border:2px solid;font-weight:700;background:#111;color:#0f4;margin:2px;padding:2px 4px;font-size:9px}.fr-genre-dense .fr-genre-tag,.fr-genre-dense .fr-genre-toggle{margin:0;padding:1px 4px;font-size:14px}.fr-genre-tag.managing{color:#ff0;border-color:#ff0;box-shadow:0 0 10px rgba(255,255,0,.4)}.fr-genre-tag.match{color:#2196F3;border-color:#2196F3}.fr-genre-tag.blocked{color:#ff4141;border-color:#ff4141}.fr-genre-tag.match.blocked{color:#ff4141;border-color:#2196F3;box-shadow:0 0 15px rgba(33,150,243,.8)}.fr-genre-toggle.blocked{background:#411}.fr-ncf-placeholder{position:absolute;top:0;left:0;width:100%;height:100%;background:#0a0a0a;color:#e4e6eb;display:flex;flex-direction:column;justify-content:center;align-items:center;z-index:100;font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;padding:30px;box-sizing:border-box;border:1px solid #333}.fr-ncf-placeholder .shield{font-size:64px;margin-bottom:20px;filter:drop-shadow(0 0 10px rgba(255,65,65,.3))}.fr-ncf-placeholder .title{font-size:24px;font-weight:800;color:#ff4141;margin-bottom:15px;letter-spacing:.5px}.fr-ncf-placeholder .meta-row{font-size:14px;color:#b0b3b8;margin-bottom:8px}.fr-ncf-placeholder .meta-row strong{color:#e4e6eb}.fr-ncf-placeholder .desc-box{font-size:13px;line-height:1.5;color:#8a8d91;max-width:320px;background:rgba(255,255,255,.05);padding:15px;border-radius:8px}.fr-ncf-placeholder .footer-note{margin-top:15px;font-size:11px;color:#8a8d91}.fr-ncf-unblock-temp{background:#1877f2;border:none;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px}.fr-ncf-untag-genre{background:#444;border:1px solid #666;color:#eee;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px;white-space:nowrap}.fr-ncf-scrollback-indicator{position:absolute;top:10px;right:10px;background:#ff7a00;color:#fff;padding:4px 8px;border-radius:4px;font-size:11px;font-weight:700}@keyframes fr-ncf-flash-red-blue{0%,33%,66%,100%{color:#2196F3;border-color:#2196F3;box-shadow:0 0 20px rgba(33,150,243,.9)}16%,50%,83%{color:#ff4141;border-color:#ff4141;box-shadow:0 0 20px rgba(255,65,65,.9)}}.fr-ncf-flash-blocked{animation:fr-ncf-flash-red-blue 1.5s ease-in-out forwards!important}#fr-ctx-menu{position:fixed;background:#111;border:1px solid #0f4;z-index:2147483647;display:flex;flex-direction:column;padding:2px;box-shadow:5px 5px 15px rgba(0,0,0,.5)}.fr-ctx-item{background:none;border:none;color:#0f4;text-align:left;padding:6px 12px;cursor:pointer;font:11px monospace}.fr-ctx-item:hover{background:#222}#fr-console-scroll{font-size:9px;flex:1;overflow-y:auto;scroll-behavior:auto;border:1px solid #002200;background:rgba(0,5,0,.5)}.fr-log-text-entry{margin:3px 0;padding:3px;background:#002200;border-left:2px solid #00cc00;padding-left:4px}.fr-log-id-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px;color:#f0f}.fr-log-debug-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px}.fr-stats-container{cursor:context-menu;border-bottom:1px solid #222;margin-bottom:4px;padding-bottom:2px}.fr-log-container{margin-top:8px;border-top:1px solid #333;padding-top:5px;height:85px;overflow:hidden;box-sizing:border-box}.fr-log-entry{font-size:9px;color:#ff0;height:12px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fr-secondary-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid #2196F3;padding-bottom:4px}.fr-secondary-header.meta{border-bottom-color:#ff0}.fr-secondary-item{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;border-bottom:1px solid #222;padding:2px 0}.fr-secondary-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.fr-console-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:2px solid #0f4;padding-bottom:4px}.fr-console-summary{color:#0f4;margin-bottom:8px;padding:4px;background:#001a00;border-left:2px solid #0f4;font-size:9px}.fr-console-summary.paused{color:#ff9800;border-left-color:#ff9800}.fr-meta-section{margin-top:8px;border-top:1px solid #333;padding-top:5px;display:flex;align-items:center;gap:8px}.fr-meta-display{color:#fff;font-size:9px;font-style:italic;line-height:1.2;white-space:pre-wrap;max-width:min(25vw,350px);overflow-wrap:break-word;margin-top:2px}.fr-option-row{display:flex;align-items:center;margin-bottom:5px;cursor:pointer}.fr-option-row input{pointer-events:none;margin-right:8px}.fr-placeholder-overlay{font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;color:#e4e6eb;display:flex;flex-direction:column;align-items:center}`;
 
   // Inject Styles
   if (typeof GM_addStyle !== 'undefined') {
@@ -314,6 +314,13 @@
     setTimeout(initScrollBackDetection, 500);
   }
   
+  // Helper for flashing temporary messages
+  const flashError = (msg) => {
+    STATS.error = msg;
+    updateUI();
+    setTimeout(() => { STATS.error = ''; updateUI(); }, 2000);
+  };
+
   // Persistent stats and settings
   const PERSISTENT_STATS = loadObj('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0 });
   const SETTINGS = loadObj('fr_ncf_settings', { 
@@ -808,37 +815,80 @@
 
     // SOURCE 1: Media element attributes (Video/Audio)
     if (SETTINGS.metaSource1Enabled && media) {
-      const tag = media.tagName.toLowerCase();
-      const label = media.getAttribute('aria-label');
-      const title = media.getAttribute('title');
-      if (label) addDiscovery('[S1] aria-label', label, isMetaTagMatch(label)); 
-      if (title) addDiscovery('[S1] title', title, isMetaTagMatch(title)); 
-    }
+      let el = media;
+      for (let i = 0; i < 3 && el; i++, el = el.parentElement) {
+        const label = el.getAttribute?.('aria-label');
+        const title = el.getAttribute?.('title');
+
+        if (label) addDiscovery('[S1] aria-label', label, isMetaTagMatch(label));
+        if (title) addDiscovery('[S1] title', title, isMetaTagMatch(title));
+  }
+}
 
     // SOURCE 2: aria-describedby & aria-labelledby (Official accessibility descriptions)
     if (SETTINGS.metaSource2Enabled && media) {
-      ['aria-describedby', 'aria-labelledby'].forEach(attr => {
-        if (media.hasAttribute(attr)) {
-          const ids = media.getAttribute(attr).split(' ');
-          ids.forEach(id => {
-            const el = document.getElementById(id.trim());
-            const text = el?.textContent?.trim(); 
-            if (text) addDiscovery(`[S2] ${attr}`, text, isMetaTagMatch(text));
-          });
-        }
-      });
+      let el = media;
+      for (let i = 0; i < 3 && el; i++, el = el.parentElement) {
+        ['aria-describedby', 'aria-labelledby'].forEach(attr => {
+          if (el.hasAttribute?.(attr)) {
+            const ids = el.getAttribute(attr).split(' ');
+            ids.forEach(id => {
+              const trimmedId = id.trim();
+              if (!trimmedId) return;
+
+              const target = document.getElementById(trimmedId) || 
+                             (trimmedId ? document.querySelector(`#${CSS.escape(trimmedId)}`) : null);
+              
+              if (target?.textContent) {
+                addDiscovery(`[S2] ${attr}`, target.textContent.trim(), isMetaTagMatch(target.textContent));
+              }
+
+              setTimeout(() => {
+                const retry = document.getElementById(trimmedId) || 
+                              (trimmedId ? document.querySelector(`#${CSS.escape(trimmedId)}`) : null);
+                if (retry?.textContent) {
+                  addDiscovery(`[S2 retry] ${attr}`, retry.textContent.trim(), isMetaTagMatch(retry.textContent));
+                }
+              }, 300);
+            });
+          }
+        });
+      }
     }
 
     // SOURCE 3: Structural ARIA (cast wide net on container)
     if (SETTINGS.metaSource3Enabled) {
-    const allAria = reelNode.querySelectorAll('[aria-label], [aria-description]');
-    allAria.forEach(el => {
-      if (el === media) return;
-      const label = el.getAttribute('aria-label');
-      const desc = el.getAttribute('aria-description'); 
-      if (label) addDiscovery('[S3] aria-label', label, isMetaTagMatch(label)); 
-      if (desc) addDiscovery('[S3] aria-desc', desc, isMetaTagMatch(desc));
-    });
+      const allAria = reelNode.querySelectorAll('[aria-label], [aria-description]');
+      allAria.forEach(el => {
+        if (el === media) return;
+        const label = el.getAttribute('aria-label');
+        const desc = el.getAttribute('aria-description');
+
+        [label, desc].forEach(val => {
+          if (!val) return;
+          const t = val.trim();
+          const lowerT = t.toLowerCase();
+
+          // Filter out UI noise as requested
+          if (["Shared with Public", "Previous items", "Next items", "Change Position", "Menu", "Change volume"].some(p => t.includes(p))) return;
+
+          // Detect Like state (React button usually bears the label "React" or "Remove Like" if already liked)
+          if (t === "React" || t === "Remove Like" || t === "Change Like reaction") {
+            STATS.isLiked = true;
+            return;
+          }
+
+          // Detect Following state and extract alternate creator name
+          if (lowerT.startsWith("following")) {
+            STATS.isFollowing = true;
+            const alt = t.replace(/^following\s+/i, '').trim();
+            if (alt && alt !== t) STATS.alternateCreator = alt;
+            return;
+          }
+
+          addDiscovery(val === label ? '[S3] aria-label' : '[S3] aria-desc', t, isMetaTagMatch(t));
+        });
+      });
     }
 
     // SOURCE 4: Dynamic Overlays & Subtitles (Scanning for specific classes and patterns)
@@ -870,10 +920,15 @@
 
     // SOURCE 6: Data Attributes (Facebook's internal markers)
     if (SETTINGS.metaSource6Enabled) {
-    const dataEls = reelNode.querySelectorAll('[data-desc], [data-description], [data-content], [data-text], [data-caption]');
-    dataEls.forEach(el => {
-      const text = (el.getAttribute('data-desc') || el.getAttribute('data-description') || el.getAttribute('data-content') || el.getAttribute('data-text') || el.getAttribute('data-caption'))?.trim();
-      if (text) addDiscovery('[S6] data-attr', text, isMetaTagMatch(text)); 
+    reelNode.querySelectorAll('*').forEach(el => {
+      for (const attr of el.attributes) {
+        if (attr.name.startsWith('data-')) {
+          const val = attr.value?.trim();
+          if (val && val.length > 20 && val.length < 500 && !val.includes('{')) {
+            addDiscovery('[S6+] data-any', val, isMetaTagMatch(val));
+          }
+        }
+      }
     });
     }
 
@@ -889,20 +944,30 @@
     }
 
     // SOURCE 8: Broad ARIA Search (ARIA references anywhere in container)
+    // NEW: Attempt to find date-related information using TreeWalker
     if (SETTINGS.metaSource8Enabled) {
-    const refs = reelNode.querySelectorAll('[aria-labelledby], [aria-describedby]');
-    refs.forEach(el => {
-      ['aria-labelledby', 'aria-describedby'].forEach(attr => {
-        if (el.hasAttribute(attr)) {
-          const ids = el.getAttribute(attr).split(' ');
-          ids.forEach(id => { 
-            const labelEl = document.getElementById(id.trim());
-            const text = labelEl?.textContent?.trim();
-            if (text) addDiscovery(`[S8] broad_${attr}`, text, isMetaTagMatch(text));
-          });
+      const walker = document.createTreeWalker(
+        reelNode,
+        NodeFilter.SHOW_TEXT,
+        null,
+        false
+      );
+
+      let node;
+      while ((node = walker.nextNode())) {
+        const text = node.textContent?.trim();
+
+        if (!text) continue;
+
+        // Match relative or absolute dates
+        if (
+          /\b(\d+\s?(s|m|h|d|w|mo|y)\b)/i.test(text) ||   // 3d, 2h, etc.
+          /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(text) ||
+          /\b\d{4}\b/.test(text) // year
+        ) {
+          addDiscovery('[S8] date_text', text, isMetaTagMatch(text));
         }
-      });
-    });
+      }
     }
 
     // SOURCE 9: Nearby Human Descriptions (Stream to HUD)
@@ -1208,6 +1273,9 @@
     lastMetaContext: null, // Tracks discovered metadata summary
     currentReelId: null, // Primary identity tracker for centered card (v0.6.0)
     currentVideoSrc: '', // Secondary track for media change detection
+    isLiked: false, // NEW v0.8.17: Track if reel is already liked
+    isFollowing: false, // NEW v0.8.17: Track if creator is followed
+    alternateCreator: null, // NEW v0.8.17: Fallback name from Source 3
     log: [], // Store recent block/skip events
     isOptionsOpen: false, // Toggle state for the options HUD
     isMinimized: false, // Toggle state for HUD minimization
@@ -1467,6 +1535,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       name = CREATOR_DATA_MAP.get(id);
       updateReelRegistry(id, name);
     }
+    
+    // v0.8.17: Recovery via alternate metadata (Source 3 "Following [Name]")
+    if (!name && STATS.alternateCreator) name = STATS.alternateCreator;
 
     return name;
   };
@@ -1685,12 +1756,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       (document.body || win.document.documentElement).appendChild(ui);
     }
 
-    const flashError = (msg) => {
-      STATS.error = msg;
-      updateUI();
-      setTimeout(() => { STATS.error = ''; updateUI(); }, 2000);
-    };
-
     // Calculate current main HUD bounds for secondary HUD placement
     const mainRect = ui.getBoundingClientRect();
 
@@ -1709,7 +1774,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                          e.target.closest('#fr-set-hide-counts') ||
                          e.target.closest('#fr-set-hide-curr') ||
                          e.target.closest('#fr-set-hide-last') ||
-                         e.target.closest('#fr-set-debug-mode');
+                         e.target.closest('#fr-set-debug-mode'); // Removed trailing ||
           if (!target) return;
 
           if (target.id === 'fr-manager-close') {
@@ -1801,7 +1866,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             SETTINGS.debugMode = !SETTINGS.debugMode;
             saveSettings();
             flashError(`Debug mode: ${SETTINGS.debugMode ? 'ON' : 'OFF'}`);
-          }
+          } // Removed the redundant closing brace here
           updateUI();
         };
       }
@@ -1911,7 +1976,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             else STATS.consoleMode = 'logs';
             
             updateUI();
-          } else if (target?.id?.startsWith('fr-set-meta-source-')) {
+          } else if (target?.id?.startsWith('fr-set-meta-source-')) { // This block is now unused as options are in context menu
             const sourceNum = target.id.split('-').pop();
             const settingKey = `metaSource${sourceNum}Enabled`;
             SETTINGS[settingKey] = !SETTINGS[settingKey];
@@ -1929,20 +1994,101 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         consoleHud.innerHTML = `
           <div id="fr-console-header-ui" class="fr-console-header"></div>
           <div id="fr-console-summary-ui"></div>
+          <div id="fr-meta-options-ctx-menu-container"></div>
           <div id="fr-console-scroll"></div>
         `;
       }
+
+      // Add contextmenu listener for MetaSourceOptions label
+      consoleHud.oncontextmenu = (e) => {
+        if (e.target.id === 'fr-meta-options-label') {
+          e.preventDefault(); // Prevent default browser context menu
+
+          // Remove existing menu if any
+          const oldMenu = document.getElementById('fr-meta-options-ctx-menu');
+          if (oldMenu) oldMenu.remove();
+
+          const menu = document.createElement('div');
+          menu.id = 'fr-meta-options-ctx-menu';
+          menu.style.cssText = `
+            position: fixed;
+            background-color: #0a0a0a;
+            border: 1px solid #ff4141;
+            z-index: 2147483647;
+            display: flex;
+            flex-direction: column;
+            padding: 2px;
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.8);
+            top: ${e.clientY}px;
+            left: ${e.clientX}px;
+            color: #e4e6eb;
+            font-family: monospace;
+            font-size: 11px;
+          `;
+
+          const metaSourceLabels = [
+            'Media Attributes', 'Media aria-describedby/labelledby', 'Structural ARIA',
+            'Dynamic Overlays/Subtitles', 'Source/SVG/Img Alt', 'Data Attributes (Generic)',
+            'Hidden Metadata Divs', 'Date/Time Text (TreeWalker)', 'Nearby Human Descriptions'
+          ];
+
+          let menuHtml = '';
+          for (let i = 1; i <= 9; i++) {
+            const settingKey = `metaSource${i}Enabled`;
+            const isChecked = SETTINGS[settingKey];
+            menuHtml += `
+              <div class="fr-option-row fr-meta-ctx-item" data-source="${i}" style="margin-bottom:4px; padding:2px 5px; cursor:pointer; display:flex; align-items:center;">
+                <input type="checkbox" ${isChecked ? 'checked' : ''} style="pointer-events:none;">
+                <span style="color:#0f4; margin-left:8px;">${i}. ${metaSourceLabels[i - 1]}</span>
+              </div>
+            `;
+          }
+          menu.innerHTML = menuHtml;
+
+          document.body.appendChild(menu);
+
+          // Attach click handlers to the new menu items
+          menu.querySelectorAll('.fr-meta-ctx-item').forEach(item => {
+            item.onmousedown = (ev) => {
+              if (ev.button !== 0) return; // Only left-click
+              ev.stopPropagation();
+
+              const sourceNum = item.getAttribute('data-source');
+              const settingKey = `metaSource${sourceNum}Enabled`;
+              SETTINGS[settingKey] = !SETTINGS[settingKey];
+              saveSettings();
+              flashError(`Meta Source ${sourceNum}: ${SETTINGS[settingKey] ? 'Enabled' : 'Disabled'}`);
+              updateUI(); // Refresh UI to reflect changes (e.g., if debug mode is on)
+              menu.remove(); // Close menu after selection
+            };
+          });
+
+          // Close menu on click-away
+          const closer = (ev) => {
+            if (!menu.contains(ev.target) && ev.button === 0) { // Only left-click away
+              menu.remove();
+              window.removeEventListener('mousedown', closer);
+            }
+          };
+          window.addEventListener('mousedown', closer);
+        }
+      };
 
       const scrollArea = consoleHud.querySelector('#fr-console-scroll');
       const wasPinned = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 50;
 
       // Update Header
       consoleHud.querySelector('#fr-console-header-ui').innerHTML = `
-        <strong style="color:#00ff41;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong>
-        <div>
-          <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button>
-          <button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:9px;">Clr</button>
-          <button id="fr-console-close" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">X</button>
+        <div style="display:flex; flex-direction:column; width:100%;">
+          <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
+            <strong style="color:#00ff41; font-size:10px;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong>
+            <div style="margin-right:40px; display:flex; gap:4px;">
+              <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button>
+              <button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">Clr</button>
+              <button id="fr-console-close" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">X</button>
+            </div>
+          </div>
+          ${STATS.consoleMode === 'text' ? `<div id="fr-meta-options-label" style="color:#00ff41; cursor:context-menu; font-size:9px; border-top:1px solid #222; margin-top:4px; padding-top:2px; text-align:right; margin-right:40px;">MetaSourceOptions (Right-Click)</div>` : ''}
         </div>
       `;
 
@@ -1964,51 +2110,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         if (STATS.consoleMode === 'text') {
           contentDisplay = STATS.discoveredTextStream.slice(-60).map(text => 
             `<div class="fr-log-text-entry">${text}</div>`
-          ).join('') || '<div style="color:#666; padding:10px;">Waiting for human descriptions...</div>';
-
-          // NEW: Meta Source Options for Text Console
-          const metaSourceOptionsHtml = `
-            <div style="margin-top: 10px; border-top: 1px solid #003300; padding-top: 5px;">
-              <strong style="color:#00ff41; font-size:10px;">Meta Source Options:</strong>
-              <div class="fr-option-row" id="fr-set-meta-source-1">
-                <input type="checkbox" ${SETTINGS.metaSource1Enabled ? 'checked' : ''}>
-                <span>1. Media Attributes</span>
-              </div>
-              <div class="fr-option-row" id="fr-set-meta-source-2">
-                <input type="checkbox" ${SETTINGS.metaSource2Enabled ? 'checked' : ''}>
-                <span>2. Media aria-describedby/labelledby</span>
-              </div>
-              <div class="fr-option-row" id="fr-set-meta-source-3">
-                <input type="checkbox" ${SETTINGS.metaSource3Enabled ? 'checked' : ''}>
-                <span>3. Structural ARIA</span>
-              </div>
-              <div class="fr-option-row" id="fr-set-meta-source-4">
-                <input type="checkbox" ${SETTINGS.metaSource4Enabled ? 'checked' : ''}>
-                <span>4. Dynamic Overlays/Subtitles</span>
-              </div>
-              <div class="fr-option-row" id="fr-set-meta-source-5">
-                <input type="checkbox" ${SETTINGS.metaSource5Enabled ? 'checked' : ''}>
-                <span>5. Source/SVG/Img Alt</span>
-              </div>
-              <div class="fr-option-row" id="fr-set-meta-source-6">
-                <input type="checkbox" ${SETTINGS.metaSource6Enabled ? 'checked' : ''}>
-                <span>6. Data Attributes</span>
-              </div>
-              <div class="fr-option-row" id="fr-set-meta-source-7">
-                <input type="checkbox" ${SETTINGS.metaSource7Enabled ? 'checked' : ''}>
-                <span>7. Hidden Metadata Divs</span>
-              </div>
-              <div class="fr-option-row" id="fr-set-meta-source-8">
-                <input type="checkbox" ${SETTINGS.metaSource8Enabled ? 'checked' : ''}>
-                <span>8. Broad ARIA Search</span>
-              </div>
-              <div class="fr-option-row" id="fr-set-meta-source-9">
-                <input type="checkbox" ${SETTINGS.metaSource9Enabled ? 'checked' : ''}>
-                <span>9. Nearby Human Descriptions</span>
-              </div>
-            </div>
-          `;
-          contentDisplay += metaSourceOptionsHtml;
+          ).join('') || '<div style="color:#666; padding:10px;">Waiting for human descriptions... (Right-click "MetaSourceOptions" above to configure)</div>';
         } else if (STATS.consoleMode === 'reelid') {
           contentDisplay = STATS.reelIdLogs.slice(-60).map(log => 
             `<div class="fr-log-id-entry">${log}</div>`
@@ -2039,7 +2141,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     // Dynamic Search status for UI
     const searchingHtml = STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>';
-    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>`;
+    
+    const statusIcons = (STATS.isLiked ? ' 👍' : '') + (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
+    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>${statusIcons}`;
     
     // v0.7.9: Robust LAST display - Look up the previous reel in the registry and wait for a valid name.
     const prevEntry = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
@@ -2095,12 +2199,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       let tagClasses = ['fr-genre-tag'];
       if (isManaging) tagClasses.push('managing');
-      if (isMatch) tagClasses.push('match');
+      if (isMatch) tagClasses.push(isBlocked ? 'blocked' : 'match');
       if (isBlocked) tagClasses.push('blocked');
       if (isAnimating) tagClasses.push('fr-ncf-flash-blocked');
 
       let toggleClasses = ['fr-genre-toggle'];
       if (isBlocked) toggleClasses.push('blocked');
+      else toggleClasses.push('fr-btn-danger'); // Action button "BLOCK" is red
       if (isManaging) toggleClasses.push('managing');
 
       genreHtml += `
@@ -2150,7 +2255,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       ${statsDisplay}
       <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
       ${diagnosticLine}
-      <button id="fr-btn-block-user" class="fr-btn-main">Block Current</button>
+      <button id="fr-btn-block-user" class="fr-btn-danger">Block Current</button>
       ${metaHtml}
       ${genreHtml}
       ${logHtml}
@@ -2429,6 +2534,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       cachedCreator = null; 
       STATS.authorRetryCount = 0;
       STATS.lastMetaContext = null;
+      
+      // Reset v0.8.17 status flags for new reel
+      STATS.isLiked = false;
+      STATS.isFollowing = false;
+      STATS.alternateCreator = null;
       
       // Update global stats for new reels seen
       if (!SETTINGS.hideCounts) {
