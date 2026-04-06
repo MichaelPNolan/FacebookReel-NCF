@@ -764,7 +764,7 @@
    * Removed expensive React fiber traversal.
    * ENHANCED: Logs discovered text for Meta pattern analysis
    */
-  const findReelMetaContext = (reelNode) => {
+  const findReelMetaContext = (reelNode, nodesToScan = [reelNode]) => {
     if (!reelNode) return null;
     const nodeId = reelNode.id || reelNode.dataset.videoid || reelNode.getAttribute('data-video-id') || null;
     
@@ -788,7 +788,7 @@
      * Helper to add unique discovered text. Returns true if the text is new and valid.
      * Deduplicates nested tags by checking against seenTexts.
      */
-    const addDiscovery = (source, text, isTagMatch) => {
+    const addDiscovery = (source, text, isTagMatch, reelIdForLog) => {
       if (!text || text.length < 3) return false;
       const cleanedText = text.replace(/\s+/g, ' ').trim();
       
@@ -796,19 +796,19 @@
       if (seenTexts.has(cleanedText)) return false;
 
       // Filter out pure UI chrome / control labels that waste space in the Meta display
-      if (cleanedText.match(/^(video|play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|like|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
+      if (cleanedText.match(/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
 
       seenTexts.add(cleanedText);
-      discoveredTexts.push({ source, text: cleanedText, isTagMatch }); 
+      discoveredTexts.push({ source, text: cleanedText, isTagMatch });
 
-      // Live Stream to Console HUD (Text mode)
-      const entry = `${source}: ${cleanedText.substring(0, 100)}${cleanedText.length > 100 ? '...' : ''}`;
+      // Unique entry per Reel to allow "React" to trigger for every new video
+      const entry = `[${reelIdForLog || 'INIT'}] ${source}: ${cleanedText.substring(0, 100)}${cleanedText.length > 100 ? '...' : ''}`;
       if (!STATS.discoveredTextStream.includes(entry)) {
         STATS.discoveredTextStream.push(entry);
         if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
+        return true;
       }
-
-      return true;
+      return false;
     };
 
     const media = reelNode.querySelector('video, audio');
@@ -857,10 +857,13 @@
     }
 
     // SOURCE 3: Structural ARIA (cast wide net on container)
-    if (SETTINGS.metaSource3Enabled) {
-      const allAria = reelNode.querySelectorAll('[aria-label], [aria-description]');
+    if (SETTINGS.metaSource3Enabled && nodesToScan && nodesToScan.length > 0) {
+      nodesToScan.forEach(root => {
+        if (root.nodeType !== Node.ELEMENT_NODE) return;
+        const allAria = root.querySelectorAll('[aria-label]:not([data-ncf-scanned]), [aria-description]:not([data-ncf-scanned])');
       allAria.forEach(el => {
         if (el === media) return;
+        el.setAttribute('data-ncf-scanned', 'true'); // Mark as scanned
         const label = el.getAttribute('aria-label');
         const desc = el.getAttribute('aria-description');
 
@@ -872,22 +875,19 @@
           // Filter out UI noise as requested
           if (["Shared with Public", "Previous items", "Next items", "Change Position", "Menu", "Change volume"].some(p => t.includes(p))) return;
 
-          // Detect Like state (React button usually bears the label "React" or "Remove Like" if already liked)
-          if (t === "React" || t === "Remove Like" || t === "Change Like reaction") {
-            STATS.isLiked = true;
-            return;
+          const isNewDiscovery = addDiscovery(val === label ? '[S3] aria-label' : '[S3] aria-desc', t, isMetaTagMatch(t), nodeId);
+          
+          if (isNewDiscovery) {
+            if (t === "React") STATS.isLiked = true;
+            
+            if (lowerT.startsWith("following")) {
+              STATS.isFollowing = true;
+              const alt = t.replace(/^following\s+/i, '').trim();
+              if (alt && alt !== t) STATS.alternateCreator = alt;
+            }
           }
-
-          // Detect Following state and extract alternate creator name
-          if (lowerT.startsWith("following")) {
-            STATS.isFollowing = true;
-            const alt = t.replace(/^following\s+/i, '').trim();
-            if (alt && alt !== t) STATS.alternateCreator = alt;
-            return;
-          }
-
-          addDiscovery(val === label ? '[S3] aria-label' : '[S3] aria-desc', t, isMetaTagMatch(t));
         });
+      });
       });
     }
 
@@ -902,7 +902,7 @@
     dynamicText.forEach(el => {
       // Skip interactive elements
       if (el.querySelector('button, a, input')) return;
-      const text = el.textContent?.trim(); 
+      const text = el.textContent?.trim();
       if (text && text.length > 3 && text.length < 1000) {
         addDiscovery('[S4] dynamic_text', text, isMetaTagMatch(text));
       }
@@ -912,7 +912,7 @@
     // SOURCE 5: Source elements & SVG titles
     if (SETTINGS.metaSource5Enabled) {
     const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
-    extras.forEach(el => {
+    extras.forEach(el => { // TODO: Add data-ncf-scanned to these elements
       const text = (el.getAttribute('alt') || el.textContent)?.trim(); 
       if (text) addDiscovery(`[S5] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text));
     });
@@ -920,7 +920,7 @@
 
     // SOURCE 6: Data Attributes (Facebook's internal markers)
     if (SETTINGS.metaSource6Enabled) {
-    reelNode.querySelectorAll('*').forEach(el => {
+    reelNode.querySelectorAll('*:not([data-ncf-scanned])').forEach(el => { // TODO: Add data-ncf-scanned to these elements
       for (const attr of el.attributes) {
         if (attr.name.startsWith('data-')) {
           const val = attr.value?.trim();
@@ -934,7 +934,7 @@
 
     // SOURCE 7: Hidden Metadata Divs
     if (SETTINGS.metaSource7Enabled) {
-    const hidden = reelNode.querySelectorAll('div[style*="display:none"], div[hidden], div[aria-hidden="true"]');
+    const hidden = reelNode.querySelectorAll('div[style*="display:none"]:not([data-ncf-scanned]), div[hidden]:not([data-ncf-scanned]), div[aria-hidden="true"]:not([data-ncf-scanned])'); // TODO: Add data-ncf-scanned to these elements
     hidden.forEach(el => {
       const text = el.textContent?.trim();
       if (text && text.length > 10 && text.length < 1000 && !text.includes('{')) {
@@ -963,7 +963,7 @@
         if (
           /\b(\d+\s?(s|m|h|d|w|mo|y)\b)/i.test(text) ||   // 3d, 2h, etc.
           /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(text) ||
-          /\b\d{4}\b/.test(text) // year
+          /\b\d{4}\b/.test(text) // year // TODO: Add data-ncf-scanned to these elements
         ) {
           addDiscovery('[S8] date_text', text, isMetaTagMatch(text));
         }
@@ -973,7 +973,7 @@
     // SOURCE 9: Nearby Human Descriptions (Stream to HUD)
     if (SETTINGS.metaSource9Enabled) {
       const parent = reelNode.parentElement;
-      if (parent) {
+      if (parent) { // TODO: Add data-ncf-scanned to these elements
         const nearby = parent.querySelectorAll('div, span, p');
         nearby.forEach(el => {
           if (el.contains(media || reelNode) || el.querySelector('button, a')) return; 
@@ -1007,7 +1007,7 @@
 
     cachedMetaContext = metaSummary || null;
     cachedMetaContextId = nodeId;
-    return cachedMetaContext;
+    return { metaSummary, discoveredTexts };
   };
 
   /**
@@ -2644,17 +2644,21 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   // --- Additional MutationObserver for lazy loading detection ---
   // Observe childList changes to catch dynamically inserted content
   let lazyLoadThrottle = false;
-  const lazyLoadObserver = new MutationObserver(() => {
-    if (lazyLoadThrottle) return;
-    lazyLoadThrottle = true;
+  const lazyLoadObserver = new MutationObserver((mutations) => {
+    // Incremental scan logic
+    const activeReel = getActiveReel();
+    if (!activeReel || !STATS.currentReelId) return;
 
-    // Check for newly inserted reel elements and trigger immediate update
-    checkAndEnforceSkip();
-    // Priority update for lazy-loaded content
-    updateUI();
+    const newNodes = [];
+    mutations.forEach(m => m.addedNodes.forEach(node => {
+        if (node.nodeType === Node.ELEMENT_NODE && activeReel.contains(node)) newNodes.push(node);
+    }));
 
-    // Throttle to prevent excessive updates
-    setTimeout(() => { lazyLoadThrottle = false; }, 50);
+    if (newNodes.length > 0) {
+        const result = findReelMetaContext(activeReel, newNodes);
+        if (result?.metaSummary) STATS.lastMetaContext = result.metaSummary;
+        updateUI();
+    }
   });
 
   // Wait for DOM to be ready, then attach observers to main feed only
@@ -2683,11 +2687,14 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   // --- Performance Optimization: Use RequestAnimationFrame instead of setInterval ---
   let lastCheckTime = 0;
   let lastMetadataScan = 0;
-  
+
   const performCheck = () => {
     const now = Date.now();
 
-    // Periodically update metadata context outside of the UI loop
+    // Periodically update metadata context outside of the UI loop for initial scan
+    // Subsequent scans for new elements are handled by lazyLoadObserver
+    // This ensures that the initial comprehensive scan happens, and then incremental scans take over.
+    // Only update if we haven't processed new elements recently via the observer.
     if (now - lastMetadataScan > 1000 && !STATS.isSkipping) {
       const activeReel = getActiveReel();
       if (activeReel) {
