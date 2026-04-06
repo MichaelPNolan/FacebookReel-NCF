@@ -108,84 +108,6 @@ const findValDeep = (obj, key, validate = null, depth = 40) => {
 
 const findKeyDeep = (obj, key, depth = 50) => findValDeep(obj, key, null, depth);
 
-const findReelMetaContext = (reelNode) => {
-  if (!reelNode) return null;
-  const nodeId = getReelId(reelNode);
-  
-  // Return cached result for same node
-  if (nodeId && METADATA_MAP.has(nodeId)) return METADATA_MAP.get(nodeId);
-
-  const discoveredTexts = [];
-  const seenTexts = new Set();
-
-  const addDiscovery = (source, text, isTagMatch) => {
-    if (!text || text.length < 3) return false;
-    const cleanedText = text.replace(/\s+/g, ' ').trim();
-    
-    // Exclusion for script-injected placeholder text
-    if (cleanedText.includes("preserve your focus") || cleanedText.includes("REEL BLOCKED")) return false;
-    if (seenTexts.has(cleanedText)) return false;
-
-    seenTexts.add(cleanedText);
-    discoveredTexts.push({ source, text: cleanedText, isTagMatch });
-    
-    // Stream to HUD Console if it matches a tag
-    if (isTagMatch && SETTINGS.debugMode) {
-        const entry = `[${source}] • TAG MATCH: ${cleanedText.substring(0, 80)}`;
-        if (!STATS.discoveredTextStream.includes(entry)) STATS.discoveredTextStream.push(entry);
-    }
-    return true;
-  };
-
-  // SOURCE 1-2: Media element attributes
-  const media = reelNode.querySelector('video, audio');
-  if (media) {
-    const label = media.getAttribute('aria-label');
-    const title = media.getAttribute('title');
-    if (label) addDiscovery('media-aria', label, isMetaTagMatch(label));
-    if (title) addDiscovery('media-title', title, isMetaTagMatch(title));
-  }
-
-  // SOURCE 3-4: Accessibility Descriptions
-  reelNode.querySelectorAll('[aria-label], [aria-description]').forEach(el => {
-    if (el === media) return;
-    const label = el.getAttribute('aria-label');
-    if (label) addDiscovery('aria-label', label, isMetaTagMatch(label));
-  });
-
-  // SOURCE 5: Dynamic Overlays
-  const dynamicText = reelNode.querySelectorAll('div[class*="subtitle"], div[class*="caption"], div[class*="overlay"], div[class*="text"]');
-  dynamicText.forEach(el => {
-    if (el.querySelector('button, a')) return;
-    const txt = el.textContent?.trim();
-    if (txt) addDiscovery('overlay', txt, isMetaTagMatch(txt));
-  });
-
-  // SOURCE 6: Hidden Metadata (FB Internal)
-  reelNode.querySelectorAll('div[style*="display:none"], [data-desc], [data-text]').forEach(el => {
-    const txt = (el.textContent || el.getAttribute('data-desc') || el.getAttribute('data-text'))?.trim();
-    if (txt && txt.length > 10) addDiscovery('hidden-meta', txt, isMetaTagMatch(txt));
-  });
-
-  // SOURCE 7: Nearby Human Descriptions
-  const parent = reelNode.parentElement;
-  if (parent) {
-      parent.querySelectorAll('div, span, p').forEach(el => {
-          if (el.contains(reelNode) || el.querySelector('button, a')) return;
-          const txt = el.textContent?.trim();
-          if (txt && txt.length > 8 && txt.length < 500) addDiscovery('nearby', txt, isMetaTagMatch(txt));
-      });
-  }
-
-  const metaSummary = discoveredTexts
-    .sort((a, b) => b.text.length - a.text.length)
-    .slice(0, 3)
-    .map(d => d.text)
-    .join(' | ');
-
-  if (nodeId && metaSummary) METADATA_MAP.set(nodeId, metaSummary);
-  return metaSummary || null;
-};
 
 const extractInitialReelPayload = () => {
   const scripts = document.querySelectorAll('script[type="application/json"][data-sjs]');
@@ -258,6 +180,7 @@ const processDataNode = (obj) => {
       if (id && !BANNED_VIDEO_IDS.has(id)) {
         BANNED_VIDEO_IDS.add(id);
         STATS.blocked++;
+        STATS.timeSaved += 30; // 30s estimated time saved per reel
         saveStats();
         addToLog(name || 'Unknown', matchedTag ? `Meta:${matchedTag}` : (inBlockedGenre ? 'Genre' : 'Network'));
       }
@@ -323,7 +246,7 @@ const getCurrentCreatorFromDOM = () => {
 const addToLog = (name, reason) => {
   const msg = `BLOCKED: ${name} (${reason})`; if (STATS.log[0] === msg) return;
   STATS.log.unshift(msg); if (STATS.log.length > 5) STATS.log.pop();
-  STATS.lastBlockedCreator = name; STATS.blockedList.unshift({ creator: name, method: reason, time: new Date().toLocaleTimeString() });
+  STATS.lastBlockedCreator = name;
   debouncedUpdateUI();
 };
 
@@ -379,7 +302,7 @@ const syncReelIdentity = () => {
 const enforceBlocking = () => {
   const reel = getActiveReel(); const id = getReelId(reel);
   if (!id || id !== STATS.currentReelId) return;
-  const creator = getCachedCreator(); checkAndSaveAnalyticsReport();
+  const creator = getCachedCreator();
   if (!ScrollStateManager.canEvaluateSkip()) return;
   const blocked = BANNED_VIDEO_IDS.has(id) || BLOCKED_CREATORS.has(creator) || Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creator));
   if (blocked && !SESSION_HANDLED_IDS.has(id) && !isRecentlySkipped(id)) {

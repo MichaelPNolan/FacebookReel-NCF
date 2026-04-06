@@ -32,33 +32,6 @@ const flashGenreButton = (button) => {
   }, 1500);
 };
 
-const flashBlockedPlaceholder = (placeholder) => {
-  if (!placeholder) return;
-  const shieldIcon = placeholder.querySelector('div[style*="font-size: 64px"]');
-  const blockedText = placeholder.querySelector('div:nth-child(2)');
-  if (!shieldIcon || !blockedText) return;
-
-  const originalShieldFilter = shieldIcon.style.filter;
-  const originalBlockedColor = blockedText.style.color;
-  let flashCount = 0;
-  const flashInterval = setInterval(() => {
-    if (flashCount >= 4) {
-      clearInterval(flashInterval);
-      shieldIcon.style.filter = originalShieldFilter;
-      blockedText.style.color = originalBlockedColor;
-      return;
-    }
-    if (flashCount % 2 === 0) {
-      shieldIcon.style.filter = 'drop-shadow(0 0 20px rgba(255, 65, 65, 0.8))';
-      blockedText.style.color = '#ff6565';
-    } else {
-      shieldIcon.style.filter = originalShieldFilter;
-      blockedText.style.color = originalBlockedColor;
-    }
-    flashCount++;
-  }, 250);
-};
-
 const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false) => {
   if (!container) return;
   const existingPlaceholder = container.querySelector('.fr-ncf-placeholder');
@@ -112,10 +85,8 @@ const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false
   }
   Object.assign(placeholder.style, { position: 'absolute', top: '0', left: '0', width: '100%', height: '100%', backgroundColor: '#0a0a0a', color: '#e4e6eb', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', zIndex: '100', fontFamily: 'monospace', textAlign: 'center', padding: '30px', boxSizing: 'border-box', border: '1px solid #333' });
   
-  let actionButtonsHtml = `
-    <button class="fr-ncf-unblock-temp" style="background:#1877f2; border:none; color:white; padding:8px 20px; border-radius:6px; cursor:pointer; font-weight:bold; margin:5px;">
-      Unblock Video/Audio
-    </button>`;
+  let actionButtonsHtml = ``;
+
   if (blockingGenreName) actionButtonsHtml += `<button class="fr-ncf-untag-genre" style="background:#444; border:1px solid #666; color:#eee; padding:8px 20px; border-radius:6px; cursor:pointer; font-weight:bold; margin:5px;">Remove from ${blockingGenreName}</button>`;
   
   placeholder.innerHTML = `
@@ -129,8 +100,7 @@ const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false
     </div>
     <div style="display:flex; flex-wrap:wrap; justify-content:center; margin-top:25px;">${actionButtonsHtml}</div>`;
 
-  placeholder.querySelector('.fr-ncf-unblock-temp').onclick = (e) => { e.stopPropagation(); if (currentId) SESSION_WHITELISTED_IDS.add(currentId); placeholder.innerHTML = '<div style="color:#00ff41; font-weight:bold;">Whitelisted! Scroll away and back.</div>'; setTimeout(() => placeholder.remove(), 2000); };
-  if (blockingGenreName) placeholder.querySelector('.fr-ncf-untag-genre').onclick = (e) => { e.stopPropagation(); const index = GENRE_DATA[blockingGenreName].creators.indexOf(creator); if (index > -1) { GENRE_DATA[blockingGenreName].creators.splice(index, 1); saveFilters(); if (currentId) SESSION_WHITELISTED_IDS.add(currentId); placeholder.innerHTML = `<div style="color:#00ff41; font-weight:bold;">Removed! Scroll away and back.</div>`; setTimeout(() => placeholder.remove(), 2000); updateUI(); } };
+  if (blockingGenreName) placeholder.querySelector('.fr-ncf-untag-genre').onclick = (e) => { e.stopPropagation(); const index = GENRE_DATA[blockingGenreName].creators.indexOf(creator); if (index > -1) { GENRE_DATA[blockingGenreName].creators.splice(index, 1); saveFilters(); placeholder.innerHTML = `<div style="color:#00ff41; font-weight:bold;">Removed! Scroll away and back.</div>`; setTimeout(() => placeholder.remove(), 2000); updateUI(); } };
   container.appendChild(placeholder);
 };
 
@@ -171,66 +141,6 @@ const hookFbt = () => {
   }
 };
 
-const generateAnalyticsReport = () => {
-  const blockedByCreator = {};
-  STATS.blockedList.forEach(item => {
-    if (!blockedByCreator[item.creator]) blockedByCreator[item.creator] = [];
-    blockedByCreator[item.creator].push(item.method);
-  });
-  
-  let detailedBlockList = 'DETAILED BLOCKED CONTENT:\n=============================\n';
-  Object.entries(blockedByCreator).forEach(([creator, methods]) => {
-    const methodCounts = {};
-    methods.forEach(m => methodCounts[m] = (methodCounts[m] || 0) + 1);
-    detailedBlockList += `${creator}:\n`;
-    Object.entries(methodCounts).forEach(([method, count]) => detailedBlockList += `  - ${method}: ${count}x\n`);
-  });
-  return `
-=== FACEBOOK REEL FILTER ANALYTICS REPORT ===
-Generated: ${new Date().toLocaleString()}
-Reels Analyzed: ${STATS.total}
-Total Blocked: ${STATS.blocked}
-
-DETAILED BLOCKED CONTENT:
-=============================
-${detailedBlockList}
-
-BLOCKING METHOD EFFECTIVENESS:
-=============================
-Network-Level Blocks: ${STATS.blockMethodStats.network}
-Creator Blocks:      ${STATS.blockMethodStats.creator}
-Genre Blocks:        ${STATS.blockMethodStats.genre}
-DOM Fallback Blocks: ${STATS.blockMethodStats.domCreator + STATS.blockMethodStats.domGenre}
-`;
-};
-
-const generatePatternReport = () => {
-  const sortedPatterns = Object.entries(STATS.patternFrequency).sort((a, b) => b[1] - a[1]).slice(0, 50);
-  const sortedSources = Object.entries(STATS.sourceFrequency).sort((a, b) => b[1] - a[1]);
-  let patternList = 'TOP TEXT PATTERNS:\n';
-  sortedPatterns.forEach(([pattern, count]) => patternList += `${count}x - ${pattern}\n`);
-  let sourceList = 'TEXT SOURCE FREQUENCY:\n=============================\n';
-  sortedSources.forEach(([source, count]) => sourceList += `${count}x - ${source}\n`);
-  
-  return `=== FACEBOOK REEL FILTER - META PATTERN REPORT ===\n` +
-         `Generated: ${new Date().toLocaleString()}\n\n` +
-         `${sourceList}\n` +
-         `${patternList}`;
-};
-
-const checkAndSaveAnalyticsReport = () => {
-  if (!SETTINGS.analyticsEnabled) return;
-  STATS.reelsSinceLastReport++;
-  if (STATS.reelsSinceLastReport >= 20) {
-    const report = generateAnalyticsReport();
-    const blob = new Blob([report], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = win.document.createElement('a');
-    a.href = url; a.download = `fb_analytics_${Date.now()}.txt`; a.click();
-    URL.revokeObjectURL(url); STATS.reelsSinceLastReport = 0;
-  }
-};
-
 const updateUI = () => {
   const btnStyle = 'background:#222; color:#0f4; border:1px solid #0f4; cursor:pointer; margin:1px; padding:2px 5px; font-size:10px;';
   const genreBtnBase = SETTINGS.genreDenseMode ? 'cursor:pointer; margin:0; padding:1px 4px; font-size:14px; border:2px solid; font-weight:bold;' : 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
@@ -239,7 +149,7 @@ const updateUI = () => {
   // v0.9.12: Stable Identity resolution for the HUD - prioritize activeCreatorName
   const resolvedName = STATS.activeCreatorName || ((entry?.name && !['Unknown', 'Searching...', 'none'].includes(entry.name)) ? entry.name : getCachedCreator());
   const currentCreator = (resolvedName && !['Unknown', 'Searching...', 'none', 'none'].includes(resolvedName)) ? resolvedName : null;
-  let displayCreator = currentCreator || (STATS.authorRetryCount > 0 || STATS.currentReelId === 'searching' || !STATS.currentReelId ? 'Searching...' : 'Not Detected');
+  let displayCreator = currentCreator || (STATS.currentReelId === 'searching' || !STATS.currentReelId ? 'Searching...' : 'Not Detected');
   
   let ui = document.getElementById('fr-ncf-overlay');
   if (!ui) {
@@ -251,12 +161,12 @@ const updateUI = () => {
     // Build the persistent HUD shell structure
     ui.innerHTML = `
       <div id="fr-ui-minimized" style="display:none; justify-content:space-between; align-items:center;">
-        <strong style="font-size:10px;">R.Filter ${GM_info.script.version}</strong>
+        <strong style="font-size:10px;">R.Filter- ${STATS.version}</strong>
         <button id="fr-btn-restore" style="background:none; border:none; color:#0f4; cursor:pointer;">+</button>
       </div>
       <div id="fr-ui-expanded" style="display:flex; flex-direction:column;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
-          <strong>R.Filter ${GM_info.script.version}</strong>
+          <strong>R.Filter ${STATS.version}</strong>
           <div>
             <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer;">_</button>
             <button id="fr-btn-console-toggle" style="background:none; border:none; color:#0f4; cursor:pointer;">◆</button>
@@ -266,10 +176,17 @@ const updateUI = () => {
         <div id="fr-stats-container" style="border-bottom:1px solid #222; margin-bottom:4px; padding-bottom:2px;">
           REQS: <span id="fr-val-reqs">0</span> | SEEN: <span id="fr-val-seen">0</span> | BLKD: <span id="fr-val-blkd">0</span>
         </div>
-        <div style="margin-bottom:4px;">CURR: <span id="fr-val-curr" style="color:#2196F3">Not Detected</span></div>
-        <button id="fr-btn-block-action" style="${btnStyle} width:100%; margin:4px 0;">Block Current Creator</button>
+        <div style="margin-bottom:4px; display:flex; justify-content:space-between;">
+          <span>CURR: <span id="fr-val-curr" style="color:#2196F3">Not Detected</span></span>
+          <span style="font-size:9px; color:#888;">⏳ <span id="fr-val-session-time">0m</span></span>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:2px; margin:4px 0;">
+          <button id="fr-btn-block-action" style="${btnStyle}">BLOCK</button>
+          <button id="fr-btn-allow-action" style="${btnStyle}">ALLOW</button>
+          <button id="fr-btn-skip-action" style="${btnStyle}">SKIP</button>
+        </div>
         <div style="font-size:9px; color:#fff; font-style:italic; margin-top:5px; border-top:1px solid #333; padding-top:4px;">
-          Meta: <span id="fr-val-meta">None</span>
+          Meta: <span id="fr-val-meta">None</span> | 🛡️ <span id="fr-val-saved">0m</span> saved
         </div>
         <div id="fr-genre-list-container" style="margin-top:2px;">
           <div style="display:flex; align-items:center; gap:6px;">
@@ -371,7 +288,7 @@ const updateUI = () => {
   const mainRect = ui.getBoundingClientRect();
 
   let manager = document.getElementById('fr-secondary-hud');
-  if (STATS.managingGenre || STATS.isOptionsOpen || STATS.managingMetaTags) {
+    if (STATS.managingGenre || STATS.isOptionsOpen || STATS.managingMetaTags || STATS.managingWhitelist) {
     if (!manager) {
       manager = document.createElement('div'); manager.id = 'fr-secondary-hud';
       Object.assign(manager.style, {
@@ -389,7 +306,7 @@ const updateUI = () => {
         if (e.button !== 0) return; e.stopPropagation();
         const target = e.target.closest('button') || e.target.closest('input[type="checkbox"]');
         if (!target) return;
-        if (target.id === 'fr-manager-close') { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingMetaTags = false; updateUI(); }
+          if (target.id === 'fr-manager-close') { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingMetaTags = false; STATS.managingWhitelist = false; updateUI(); }
         else if (target.id === 'fr-btn-genre-prev') { STATS.genreManagerPage = Math.max(0, STATS.genreManagerPage - 1); updateUI(); }
         else if (target.id === 'fr-btn-genre-next') { STATS.genreManagerPage++; updateUI(); }
         else if (target.classList.contains('fr-manager-remove')) {
@@ -397,13 +314,19 @@ const updateUI = () => {
           GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== n);
           saveFilters(); updateUI();
         }
+        else if (target.classList.contains('fr-whitelist-remove')) {
+          const n = target.getAttribute('data-name');
+          ALLOWED_CREATORS.delete(n);
+          saveFilters(); updateUI();
+        }
         else if (target.classList.contains('fr-meta-tag-toggle')) { const t = target.getAttribute('data-tag'); META_TEXT_TAGS[t] = !META_TEXT_TAGS[t]; saveFilters(); }
-        else if (target.id === 'fr-set-dont-kill-media') { SETTINGS.dontKillMedia = !SETTINGS.dontKillMedia; saveFilters(); updateUI(); }
+        else if (target.id === 'fr-chk-dont-kill-media') { SETTINGS.dontKillMedia = target.checked; saveFilters(); updateUI(); }
         else if (target.classList.contains('fr-meta-tag-remove')) { const t = target.getAttribute('data-tag'); delete META_TEXT_TAGS[t]; saveFilters(); updateUI(); }
         else if (target.id === 'fr-btn-add-meta-tag') { const t = prompt('New Tag:'); if (t) { META_TEXT_TAGS[t] = true; saveFilters(); updateUI(); } }
-        else if (target.id === 'fr-set-hide-counts') { SETTINGS.hideCounts = !SETTINGS.hideCounts; saveSettings(); }
-        else if (target.id === 'fr-set-hide-curr') { SETTINGS.hideCurr = !SETTINGS.hideCurr; saveSettings(); }
-        else if (target.id === 'fr-set-hide-last') { SETTINGS.hideLast = !SETTINGS.hideLast; saveSettings(); }
+        else if (target.id === 'fr-chk-hide-counts') { SETTINGS.hideCounts = target.checked; saveSettings(); }
+        else if (target.id === 'fr-chk-hide-curr') { SETTINGS.hideCurr = target.checked; saveSettings(); }
+        else if (target.id === 'fr-btn-manage-whitelist') { STATS.managingWhitelist = true; STATS.isOptionsOpen = false; updateUI(); }
+        else if (target.id === 'fr-btn-manage-meta') { STATS.managingMetaTags = true; STATS.isOptionsOpen = false; updateUI(); }
         else if (target.id === 'fr-btn-new-genre') { const n = prompt('New Genre:'); if (n) { GENRE_DATA[n] = { blocked: false, creators: [] }; saveFilters(); updateUI(); } }
         else if (target.id === 'fr-btn-export') {
           const config = {
@@ -411,7 +334,7 @@ const updateUI = () => {
             meta_tags: META_TEXT_TAGS,
             allowed: [...ALLOWED_CREATORS],
             genres: GENRE_DATA,
-            version: GM_info.script.version
+            version: STATS.version
           };
           const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
@@ -459,9 +382,6 @@ const updateUI = () => {
           };
           input.click();
         }
-        else if (target.id === 'fr-btn-analytics-report') alert(generateAnalyticsReport());
-        else if (target.id === 'fr-btn-pattern-report') alert(generatePatternReport());
-        else if (target.id === 'fr-set-analytics-enabled') { SETTINGS.analyticsEnabled = !SETTINGS.analyticsEnabled; saveSettings(); }
       };
       manager.innerHTML = `
         <div id="fr-manager-header" style="flex-shrink:0; display:flex; justify-content:space-between; margin-bottom:8px; border-bottom:1px solid #2196F3; user-select:none; cursor:move;"></div>
@@ -546,6 +466,22 @@ const updateUI = () => {
           <span style="font-size:9px; color:#aaa;">${STATS.genreManagerPage + 1}/${total}</span>
           <button id="fr-btn-genre-next" style="${btnStyle}">Next</button>
         </div>`;
+    } else if (STATS.managingWhitelist) {
+      const allowed = [...ALLOWED_CREATORS];
+      const items = 10;
+      const total = Math.ceil(allowed.length / items) || 1;
+      mHeader.innerHTML = `<strong style="color:#0f4;">WHITELIST</strong> <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">X</button>`;
+      mContent.innerHTML = allowed.slice(STATS.genreManagerPage * items, (STATS.genreManagerPage + 1) * items).map(c => `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${c}</span>
+          <button class="fr-whitelist-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button>
+        </div>`).join('');
+      mFooter.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; border-top:1px solid #333; padding-top:5px;">
+          <button id="fr-btn-genre-prev" style="${btnStyle}">Prev</button>
+          <span style="font-size:9px; color:#aaa;">${STATS.genreManagerPage + 1}/${total}</span>
+          <button id="fr-btn-genre-next" style="${btnStyle}">Next</button>
+        </div>`;
     } else if (STATS.managingMetaTags) {
       mHeader.innerHTML = `<strong style="color:#ffff00;">META TAGS</strong> <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">X</button>`;
       mContent.innerHTML = Object.entries(META_TEXT_TAGS).map(([t, e]) => `
@@ -558,18 +494,17 @@ const updateUI = () => {
     } else if (STATS.isOptionsOpen) {
       mHeader.innerHTML = `<strong style="color:#ffff00;">OPTIONS</strong> <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">X</button>`;
       mContent.innerHTML = `
-        <div id="fr-set-hide-counts" style="margin-bottom:3px;"><input type="checkbox" ${SETTINGS.hideCounts?'checked':''}> Hide Counts</div>
-        <div id="fr-set-hide-curr" style="margin-bottom:3px;"><input type="checkbox" ${SETTINGS.hideCurr?'checked':''}> Hide Current</div>
-        <div id="fr-set-dont-kill-media" style="margin-bottom:8px;"><input type="checkbox" id="fr-chk-dont-kill-media" ${SETTINGS.dontKillMedia?'checked':''}> <label for="fr-chk-dont-kill-media" style="color:#ff7a00;">🛠️ Don't Kill Media</label></div>
-        <div id="fr-set-analytics-enabled" style="margin-bottom:8px;"><input type="checkbox" id="fr-chk-analytics-enabled" ${SETTINGS.analyticsEnabled?'checked':''}> <label for="fr-chk-analytics-enabled">📊 Analytics</label></div>`;
+        <div style="margin-bottom:3px;"><input type="checkbox" id="fr-chk-hide-counts" ${SETTINGS.hideCounts?'checked':''}> <label for="fr-chk-hide-counts">Hide Counts</label></div>
+        <div style="margin-bottom:3px;"><input type="checkbox" id="fr-chk-hide-curr" ${SETTINGS.hideCurr?'checked':''}> <label for="fr-chk-hide-curr">Hide Current</label></div>
+        <div id="fr-set-dont-kill-media" style="margin-bottom:8px;"><input type="checkbox" id="fr-chk-dont-kill-media" ${SETTINGS.dontKillMedia?'checked':''}> <label for="fr-chk-dont-kill-media" style="color:#ff7a00;">🛠️ Don't Kill Media</label></div>`;
       mFooter.innerHTML = `
+        <button id="fr-btn-manage-meta" style="${btnStyle} width:98%; margin-bottom:4px;">🧬 Manage Meta Tags</button>
+        <button id="fr-btn-manage-whitelist" style="${btnStyle} width:98%; margin-bottom:4px;">✅ Manage Whitelist</button>
         <button id="fr-btn-new-genre" style="${btnStyle} width:98%; margin-bottom:4px;">+ New Genre</button>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:2px; margin-top:4px;">
           <button id="fr-btn-export" style="${btnStyle}">Export JSON</button>
           <button id="fr-btn-import" style="${btnStyle}">Import JSON</button>
-        </div>
-        <button id="fr-btn-analytics-report" style="${btnStyle} width:98%;">📊 Analytics</button>
-        <button id="fr-btn-pattern-report" style="${btnStyle} width:98%;">🧬 Patterns</button>`;
+        </div>`;
     }
   } else if (manager) {
     manager.remove();
@@ -613,9 +548,7 @@ const updateUI = () => {
         e.preventDefault();
       }
     };
-    }
 
-    // v0.9.9: Fixed over-constrained height logic to prevent "off-screen" rendering
     if (SETTINGS.consoleHudLeft) {
       consoleHud.style.left = SETTINGS.consoleHudLeft;
       consoleHud.style.top = SETTINGS.consoleHudTop || '20px';
@@ -623,11 +556,10 @@ const updateUI = () => {
       consoleHud.style.left = (mainRect.right + 20) + 'px';
       consoleHud.style.top = '20px';
     }
-    
+
     consoleHud.style.width = SETTINGS.consoleHudWidth || '450px';
     consoleHud.style.height = SETTINGS.consoleHudHeight || '500px';
     consoleHud.style.opacity = SETTINGS.consoleHudOpacity || '0.97';
-
     consoleHud.innerHTML = `
       <div id="fr-console-header-ui" style="display:flex; justify-content:space-between; margin-bottom:8px; border-bottom:2px solid #00ff41; padding-bottom:4px; cursor:move; user-select:none;">
         <strong>🔬 Console</strong>
@@ -644,7 +576,7 @@ const updateUI = () => {
     const logs = STATS.consoleMode === 'text' ? STATS.discoveredTextStream : STATS.consoleLogs;
     scrollArea.innerHTML = logs.slice(-60).map(l => `<div style="border-bottom:1px solid #003300; margin-bottom:2px; padding-bottom:2px;">${l}</div>`).join('');
     scrollArea.scrollTop = scrollArea.scrollHeight;
-  } else if (consoleHud) consoleHud.remove();
+  } else if (consoleHud) { consoleHud.remove(); }
 
   // SURGICAL UPDATES: Only update the values, don't recreate the DOM
   Object.assign(ui.style, {
@@ -667,11 +599,14 @@ const updateUI = () => {
   }
 
   // Update Stats surgically
-  ui.querySelector('#fr-val-reqs').textContent = STATS.requests;
-  ui.querySelector('#fr-val-seen').textContent = STATS.total;
-  ui.querySelector('#fr-val-blkd').textContent = STATS.blocked;
-  ui.querySelector('#fr-val-curr').textContent = displayCreator;
-  ui.querySelector('#fr-val-meta').textContent = STATS.lastMetaContext || 'None';
+  const elReqs = ui.querySelector('#fr-val-reqs'); if (elReqs) elReqs.textContent = STATS.requests;
+  const elSeen = ui.querySelector('#fr-val-seen'); if (elSeen) elSeen.textContent = STATS.total;
+  const elBlkd = ui.querySelector('#fr-val-blkd'); if (elBlkd) elBlkd.textContent = STATS.blocked;
+  const elCurr = ui.querySelector('#fr-val-curr'); if (elCurr) elCurr.textContent = displayCreator;
+  const elMeta = ui.querySelector('#fr-val-meta'); if (elMeta) elMeta.textContent = STATS.lastMetaContext || 'None';
+
+  const elSession = ui.querySelector('#fr-val-session-time'); if (elSession) elSession.textContent = `${Math.floor((Date.now() - STATS.sessionStartTime) / 60000)}m`;
+  const elSaved = ui.querySelector('#fr-val-saved'); if (elSaved) elSaved.textContent = `${Math.floor(STATS.timeSaved / 60)}m`;
 
   // Genre List is dynamic, we rebuild only this sub-container
   const genreButtonsContainer = ui.querySelector('#fr-genre-buttons');
@@ -680,20 +615,24 @@ const updateUI = () => {
     if (SETTINGS.genreSortMode === 1) genreKeys.sort();
     else if (SETTINGS.genreSortMode === 2) genreKeys.sort().reverse();
 
-    const newGenreHtml = genreKeys.map(n => {
-        const isMatch = currentCreator && GENRE_DATA[n].creators.includes(currentCreator);
-        return `<div style="display:flex; align-items:center; margin-top:2px;">
-          <button class="fr-genre-tag ${n === STATS.animatingGenreName ? 'fr-ncf-flash-blocked' : ''}" data-name="${n}" style="${genreBtnBase} background:#111; flex:1; color:${isMatch?'#2196F3':'#0f4'}; border-color:${isMatch?'#2196F3':'#0f4'}">
-            ${n} (${GENRE_DATA[n].creators.length})
-          </button>
-          <button class="fr-genre-toggle" data-name="${n}" style="${genreBtnBase} background:${GENRE_DATA[n].blocked?'#411':'#111'}; color:${GENRE_DATA[n].blocked?'#ff4141':'#aaa'}; border-color:${GENRE_DATA[n].blocked?'#ff4141':'#444'}">
-            ${GENRE_DATA[n].blocked?'BLOCKED':'BLOCK'}
-          </button>
-        </div>`;
-    }).join('');
+    if (genreKeys.length === 0) {
+      genreButtonsContainer.innerHTML = '<div style="font-size:9px; color:#555; text-align:center; padding:5px;">No Genres Defined</div>';
+    } else {
+      const newGenreHtml = genreKeys.map(n => {
+          const isMatch = currentCreator && GENRE_DATA[n].creators.includes(currentCreator);
+          return `<div style="display:flex; align-items:center; margin-top:2px;">
+            <button class="fr-genre-tag ${n === STATS.animatingGenreName ? 'fr-ncf-flash-blocked' : ''}" data-name="${n}" style="${genreBtnBase} background:#111; flex:1; color:${isMatch?'#2196F3':'#0f4'}; border-color:${isMatch?'#2196F3':'#0f4'}">
+              ${n} (${GENRE_DATA[n].creators.length})
+            </button>
+            <button class="fr-genre-toggle" data-name="${n}" style="${genreBtnBase} background:${GENRE_DATA[n].blocked?'#411':'#111'}; color:${GENRE_DATA[n].blocked?'#ff4141':'#aaa'}; border-color:${GENRE_DATA[n].blocked?'#ff4141':'#444'}">
+              ${GENRE_DATA[n].blocked?'BLOCKED':'BLOCK'}
+            </button>
+          </div>`;
+      }).join('');
     
-    // Only update innerHTML if it has actually changed to prevent flicker
-    if (genreButtonsContainer.innerHTML !== newGenreHtml) genreButtonsContainer.innerHTML = newGenreHtml;
+      // Only update innerHTML if it has actually changed to prevent flicker
+      if (genreButtonsContainer.innerHTML !== newGenreHtml) genreButtonsContainer.innerHTML = newGenreHtml;
+    }
   }
 
   const activityLogContainer = ui.querySelector('#fr-activity-log');
@@ -702,5 +641,5 @@ const updateUI = () => {
     if (activityLogContainer.innerHTML !== newLogHtml) activityLogContainer.innerHTML = newLogHtml;
   }
 
-  ui.style.display = (win.location.href.includes('reel') ? 'block' : 'none');
+  ui.style.display = (win.location.pathname.includes('reel') ? 'block' : 'none');
 };

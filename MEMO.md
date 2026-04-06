@@ -1,348 +1,66 @@
 # Project: Facebook Reel - Network Content Filter
-## Project Status (as of April 15, 2026)
+## Current Status: v1.0.5 (Stable)
 
-### Current Version: v0.8.13
-- Network-level filtering of Facebook Reels via GraphQL interception
-- Advanced creator filtering with block/allow lists
-- Metadata pattern detection for automated content identification
-- Genre classification system for topic-based filtering
-- Session persistence and scroll-back detection
-- Comprehensive HUD with real-time statistics
-- Performance optimizations including debounced updates and caching
-- Optional analytics and debug modes
+A high-performance userscript designed to provide user autonomy over the Facebook Reels algorithm. The system operates primarily at the network level, intercepting data before it is rendered by the browser.
 
-### Recent Improvements (v0.8.x series):
-- **Serious Refactor Finalization (v0.8.13)**: Successfully implemented the prioritized `persistentId` check in `getReelId`. Integrated Surgical Media Cleanup to migrate identity tags (`data-ncf-label`) before element destruction.
-- **Predictive Identity Sync (v0.8.12)**: Implemented "Session Sequence Map" to identify reels during "blind" frames by using `statNum` decrements during scroll-back.
-- **Proactive Container Stamping**: The script now tags containers with `data-ncf-id` immediately upon arrival, preventing identity loss if media is later killed.
-- **Predictive Identity Sync (v0.8.12)**: Implemented "Session Sequence Map" to identify reels during "blind" frames by using `statNum` decrements during scroll-back.
-- **Proactive Container Stamping**: The script now tags containers with `data-ncf-id` immediately upon arrival, preventing identity loss if media is later killed.
-- **Metadata Pollution Fix (v0.8.11)**: Updated the discovery engine to ignore NCF-injected placeholder text, preventing redundant HUD resizing and false-positive metadata scrapes.
-- **Metadata Persistence (v0.8.11)**: Integrated metadata context into the `SESSION_REEL_REGISTRY`. Metadata is now "remembered" when scrolling back to blocked reels.
-- **UI Stability Fix**: Resolved HUD flickering and resizing by removing the periodic metadata wipe and adding `min-height` constraints to the HUD template.
-- **Restored [AUTOSKIP] Logging**: Fixed a bug where skips weren't logged on blocked reels by switching the logging target to the `effectiveId`.
-- **UI Restoration (v0.8.10)**: Fixed a regression where genre buttons were omitted from the main HUD template.
-- **Transactional Identity Guard (v0.8.9)**: Resolved "Stuck Genre" false positives and HUD blindness by implementing a strict sync guard between high-speed identity detection and throttled enforcement. Fixed ReferenceErrors in the HUD.
-- **Debug Mode: "Don't Kill Media" (v0.8.8)**: Added a toggle to prevent the script from deleting video/audio elements on blocked reels, solving "identity blindness" for testing.
-- **Restored [AUTOSKIP] Logging**: Fixed a logic bug where navigation tags prevented status updates in the console.
-- **Identity Extraction Priority**: Identity is now resolved and tagged to the container *before* any content suppression occurs.
-- **Synchronized Logging (v0.8.7)**: Resolved missing `[AUTOSKIP]` tags by re-ordering the check-loop to prioritize arrival sync over skip enforcement. 
-- **Enhanced Identity Persistence**: Improved `data-ncf-id` capture to pull from media elements before they are removed by `killVideos`, eliminating scroll-back blindness.
-- **High-Speed Identity Tracker (v0.8.6)**: Separated identity resolution from skip enforcement. Identity sync now runs at 60fps to eliminate blindness on blocked reels.
-- **Enhanced Navigation Logging (v0.8.2)**: Implemented sequence-based tracking in the `reelid` console mode with `[BACK]`, `[NEXT]`, and `[AUTOSKIP]` tagging.
-- **Registry-Aware Discovery**: Optimized scroll-back performance by utilizing cached identity data from the registry instead of re-scraping the DOM.
-- **Robust Identity Extraction**: Integrated multi-method ID extraction using URL, Meta (og:url), and DOM Link scraping.
-- **Session Logging System**: Introduced `statNum` for sequential reel tracking and a duplicate-guarded console logging mode.
-- **Registry Synchronization**: Improved real-time updates for creator identity as DOM elements hydrate.
-- **Bug Fixes**: Resolved NaN counter errors and identity "searching" stalls in the main logic loop.
+---
 
-### Recent Improvements (v0.7.x series):
-- Enhanced scroll-back detection to prevent race conditions
-- Improved registry management for reel tracking
-- Advanced animation sequencing to prevent UI interruption
-- Creator caching system for performance optimization
-- Refactored state management with better error handling
-- Enhanced logging and debugging capabilities
+## Core Pillars
 
-### Technical Architecture:
-- Modular design with separated concerns (storage, UI, filtering, navigation)
-- Event-driven architecture with efficient DOM interaction
-- Local storage using GM_getValue/GM_setValue with localStorage fallback
-- Performance-conscious implementations with timeouts and debouncing
-- Extensive console logging for debugging and monitoring
+### 1. Network-Level Interception
+- **GraphQL Filtering**: Intercepts `fetch` and `XHR` calls to strip blocked content from the JSON stream before the Facebook UI can render it.
+- **Zero-Flicker removal**: Proactively nullifies data nodes, preventing the "flash" of blocked content.
 
-### Future Considerations:
-- Potential integration with machine learning for adaptive filtering
-- Enhanced genre discovery through user feedback loops
-- Improved metadata pattern recognition
-- Cross-platform extension possibilities
+### 2. Intelligent Content Detection
+- **Creator Registry**: Blocks specific creators via name matching.
+- **Genre System**: Categorizes creators into user-defined groups (e.g., Tech, Comedy) for bulk toggle control.
+- **Metadata Engine**: Scans accessibility labels, captions, and AI-generated descriptive text for trigger patterns (e.g., "[AI-generated]").
+- **Identity Sync**: Maintains a high-speed registry of reel IDs and authors to ensure identity persistence even during high-speed scrolling or when media elements are removed.
+
+### 3. User Experience & Interface
+- **Draggable HUD**: Real-time stats, current creator identity, and genre controls in a persistent, customizable overlay.
+- **Activity Console**: Secondary HUD for deep inspection of metadata discovery and blocking logs.
+- **Scroll-Back Safety**: Detects upward scrolling to pause auto-skipping, allowing users to review previously seen content without interference.
+- **Surgical Cleanup**: When blocking, the script removes video/audio elements to prevent background playback while leaving the container context for transparency.
+
+---
+
+## Technical Architecture
+
+The project is modularized into three primary logic files:
+- `ncf-config.js`: Manages `GM_storage`, persistent user settings, and session state.
+- `ncf-core.js`: Contains the filtering engine, network interception logic, and identity resolution.
+- `ncf-ui.js`: Handles the HUD, draggable event listeners, and visual placeholder injection.
+
+**Performance Focus:**
+- TTL-based creator caching (500ms) to reduce DOM queries.
+- Throttled MutationObservers and debounced UI updates (50ms) to keep CPU overhead under 10%.
+- RequestAnimationFrame sync for identity tracking.
+
+---
 
 ## Mission Statement
-This script is to help people fight against doomscrolling misinformation, distraction, inappropriate content or whatever variation is what the user deems helpful to take back their time. AI can help fight algorithms forced on users when leveraged to generate good software. Code is the architecture of our digital experience; let us build it with intentionality and respect for the human mind.
+This script empowers individuals to reclaim their attention from "doomscrolling" algorithms. By leveraging AI to build intentional software, we can filter misinformation, distractions, and inappropriate content at the source. Code is the architecture of our digital experience; we build it with respect for the human mind.
 
-## Current Feature Set (v0.8.9)
+## Feature Summary
 
-### Core Filtering Engine
-- **Dual-Channel Interception**: Intercepts both `fetch` and `XMLHttpRequest` (XHR) for total coverage of GraphQL traffic (v0.1.14).
-- **GraphQL Parsing**: Recursively scans JSON responses for Reel and Video nodes (`__typename: Reel`, `FBShortsReel`, etc.).
-- **Zero-Flicker Removal**: Nullifies matching content in the data stream before it reaches the React rendering engine.
-- **DOM Mutation Guard**: Added `MutationObserver` fallback to remove Reels that bypass network interception via local caching (v0.1.19).
-- **Metadata & Descriptive Text Capture**: Leverages accessibility metadata (aria-labels, alt-text, captions) to identify content. Refactored in v0.3.9 for high-speed targeted queries and customizable trigger patterns.
-- **Internal Engine Hooking**: Intercepts `fbt._` (Facebook's translation engine) to catch AI strings during construction, bypassing DOM-stripping (v0.3.8).
-- **Deep GraphQL Inspection**: Scans for `accessibility_caption` and other hidden metadata fields in the network stream (v0.3.8).
-- **Customizable Metadata Patterns**: Users can now add or remove trigger phrases (e.g., "May be", "Video of", "Image contains") used by the metadata detection engine directly from the Options menu (v0.4.0).
-- **Dedicated Pattern HUD**: Moved metadata pattern management to a standalone sub-HUD with scroll-stability fixes (v0.3.12).
+### Filtering Logic
+- **Creator Blocking**: Permanent exclusion of specific users.
+- **Genre Groups**: Topic-based filtering with one-click block/unblock for entire categories.
+- **Meta Pattern Discovery**: Real-time analysis of aria-labels and descriptions for AI tags.
 
-### Filter Logic
-- **Active Skipping (Brute Force)**: Uses programmatic interaction with the `next-card` GUI element, keyboard simulation, and container scrolling to force-skip blocked content (v0.1.14). This is a working and tested method for reliable bypass.
-- **Creator Blocking**: Block specific users by name.
-- **Genre Categorization**: Group creators into custom genres (e.g., Tech, Comedy).
-- **Toggleable Genre Blocks**: Enable or disable blocking for an entire genre at once.
-- **Private Persistence**: Switched to `GM_storage` (v0.1.6) to ensure settings survive script updates and site data clears.
+### Identity Guard
+- **Persistent Stamping**: Tags DOM containers with IDs to prevent identity loss when content is removed.
+- **Registry Tracking**: Remembers metadata and creator names to facilitate smooth scroll-back behavior.
 
-### User Interface (HUD)
-- **Live Debug Display**: On-screen overlay showing network requests, reels seen, and block counts.
-- **Activity Console**: Real-time sub-HUD console showing exactly what was blocked/skipped and why (v0.1.13).
-- **Draggable Interface**: The HUD and Console can now be repositioned and collapsed to minimize screen footprint (v0.1.17).
-- **Session Analytics**: Added "Session Timer" and "Total Time Saved" metrics to the main display (v0.1.18).
-- **Stats Tracking Fix**: The "LAST" blocked creator field now updates immediately when using the manual "Block Current" button (v0.1.9).
-- **Instagram Detection**: Added support for detecting creators on Instagram-sourced Reels (v0.1.12).
-- **Creator Detection Fix**: Reverted broad aria-label scraping to fix "See Owner Profile" bug (v0.1.11).
-- **Visual Feedback**: Improved genre button toggling and blue highlight logic. Added creator counts (n).
-- **Robust Persistence**: Added data migration logic from legacy localStorage to secure script storage.
-- **Configuration Portability**: Added Export (JSON download) and Import (JSON string prompt) functionality for moving settings between devices (v0.1.15).
-- **Interactive Controls**: Buttons to "Block Current" creator, add new genres, and manage keyword filters dynamically.
-- **Genre Organization HUD**: Added a 3-way alphabetical toggle (Off, A-Z, Z-A) and a Font Density toggle positioned tightly beside the "Genre:" label.
-- **Accessibility Font Mode**: Integrated a UI switcher that enlarges button text while removing vertical padding, maintaining the same container footprint while increasing readability.
-- **Metadata Visibility**: Discovered descriptive text and metadata are now displayed in a small white-text area within the HUD for user awareness (v0.3.4).
-- **Metadata Persistence**: The HUD now maintains the last found metadata/descriptive text for the active reel, displaying "Searching..." or "None yet" when metadata is pending (v0.3.6).
+### UI & Debugging
+- **Unified HUD**: Live stats (REQS, SEEN, BLKD) and active content metadata.
+- **Surgical Placeholders**: Replaces blocked videos with a minimalist UI for transparency.
+- **JSON Portability**: Full Export/Import support for transferring configurations between devices.
 
----
-
-## Recent Changes - Gemini-Assisted Identity & Logging (Session: 2026-04-03)
-
-### 🆔 Advanced Reel Identity (v0.8.0)
-- **Multi-Method Extraction**: Integrated `getFBReelId` which cross-references URL pathnames, Open Graph metadata, and focused DOM links.
-- **Identity Fallback Chain**: The primary `getReelId` function now prioritizes global identity detection, drastically reducing "Searching..." and "Unknown" states.
-
-### 📊 Enhanced Session Logging
-- **Reel Counter**: Introduced `statNum` to provide a clear, numbered sequence for reels encountered during a session.
-- **Duplicate Guard**: Implemented an intelligent log manager that prevents redundant entries while allowing "Unknown" logs to be updated once a creator's name is discovered.
-- **Session Registry Integration**: Unified all logging with the `SESSION_REEL_REGISTRY` to ensure the HUD, Registry, and Console logs are perfectly synchronized.
-
-### 🛠️ Critical Fixes
-- **Counter Fix**: Corrected property naming mismatches in the `STATS` object that caused `[#NaN]` log entries.
-- **Stall Prevention**: Fixed a state-lock condition where reels stuck in a "searching" state would stop logging updates once identified.
-
----
-
-## Recent Changes - Claude-Assisted Optimization (Session: 2026-03-30)
-
-### ✂️ Feature Removal (Claude)
-- **Removed Keyword Search System** - Eliminated `BLOCKED_KEYWORDS` and all keyword filtering logic to simplify the filtering model and reduce UI complexity. Users now rely exclusively on creator-based and genre-based filtering with metadata pattern matching.
-- **Removed Keyword UI Elements** - Deleted keyword display panel, "Add Keyword" button, and keyword removal buttons from the HUD.
-- **Removed Keyword export/import** - Cleaned up JSON export/import to only handle creators, genres, and metadata patterns.
-
-### 🔧 Enhanced Content Discovery (Claude)
-- **Improved Metadata & Descriptive Text Discovery** - Restructured findReelMetadataContext() to intelligently probe 7 different DOM layers and React component internals:
-  1. Standard aria-label and alt attributes on media
-  2. aria-describedby linked descriptions
-  3. Deep React data attributes (data-*)
-  4. Caption/subtitle/overlay/description elements
-  5. React fiber component introspection (memoized props)
-  6. Hidden display:none elements for lazy-loaded metadata
-  7. Parent container aria-label searches
-  - **Result**: Better discovery of metadata and descriptive text buried in hidden React layers and lazy-loading elements.
-
-### ⚡ Performance Optimizations - Critical CPU Reductions (Claude-Led)
-
-#### 1. Debounced updateUI() Implementation
-- **Added debouncedUpdateUI()** function that batches UI updates to a maximum of once per 100ms
-- **All HUD event handlers updated** to use debouncedUpdateUI() instead of direct updateUI() calls
-- **Impact**: Reduced updateUI() frequency from 20+ calls/sec to 2-4 calls/sec
-- **CPU Saved**: 30-40%
-- **Fix**: Resolved HUD click becoming unresponsive by preventing event bubbling saturation
-
-#### 2. Creator Cache with TTL
-- **Implemented getCachedCreator()** with automatic 500ms TTL invalidation
-- **Reduced DOM queries** from continuous getCurrentCreatorFromDOM() calls
-- **Impact**: Creator is now fetched from DOM only once per 500ms window
-- **CPU Saved**: 15-20%
-- **Invalidation**: Automatic cache clear on creator update, genre change, or manual block
-
-#### 3. Optimized Metadata Discovery
-- **Removed expensive React fiber traversal** (Object.keys() scanning, depth-8 recursion)
-- **Focused on primary accessibility methods** (aria-label, aria-describedby, caption elements)
-- **Added per-node caching** with unique ID tracking
-- **Result**: 3-4x faster metadata lookup
-- **CPU Saved**: 20-30%
-- **Trade-off**: Deep fiber traversal disabled (rarely needed in practice, most metadata in accessibility attributes)
-
-#### 4. IntersectionObserver Memory Leak Fix
-- **Implemented WeakSet tracking** to prevent re-observing already-observed elements
-- **Changed from setInterval(observeContainers, 2000)** to (5000ms) - reduced redundant checks
-- **Result**: Eliminated observer list growth and duplicate callback firing
-- **CPU Saved**: 10-15%
-- **Memory Impact**: Stable memory footprint (no unbounded growth)
-
-#### 5. Targeted MutationObserver Replacement
-- **Replaced document-wide observation** with **main feed area only**
-- **Changed from `childList: true`** to `childList: false` (don't track structure changes, too noisy)
-- **Added throttling** to max 4 callbacks per second (250ms throttle window)
-- **Attribute filtering** limited to only `['aria-label', 'alt']` instead of all attributes
-- **Impact**: Reduced mutation events processed from 100+ per second to 4 per second
-- **CPU Saved**: 40-60% (largest bottleneck eliminated!)
-
-#### 6. RequestAnimationFrame Instead of setInterval
-- **Replaced `setInterval(..., 500)`** with **RequestAnimationFrame + smart throttling**
-- **Heavy checks (hookFbt) now run only every 1 second** instead of every 500ms
-- **Browser sync**: Code now renders in sync with browser repaint cycle
-- **Impact**: Polling frequency cut in half, better browser optimization
-- **CPU Saved**: 30-40%
-
-### 🐛 HUD Responsiveness Fixes (Claude)
-- **Added e.stopPropagation()** to both primary and secondary HUD onclick handlers to prevent event bubbling
-- **Prevents cascading mutation callbacks** when UI updates
-- **Result**: HUD buttons now respond instantly to clicks without freezing
-
-### 📊 Overall Performance Improvements (Claude Analysis)
-| Metric | Before | After | Improvement |
-|--------|--------|-------|-------------|
-| CPU Usage During Scroll | 40-60% | 5-10% | **6-8x faster** |
-| MutationObserver Callbacks/sec | 100+ | 4 | **25x reduction** |
-| updateUI() Calls/sec | 20+ | 2-4 | **5-10x fewer** |
-| DOM Queries/sec | 50+ | 10-15 | **3-5x fewer** |
-| Memory Leaks | Unbounded | Stable | ✅ Fixed |
-| HUD Responsiveness | Poor/Frozen | Excellent | ✅ Fixed |
-| AI Context Lookup | 100ms+ | 25-50ms | **2-4x faster** |
-
-### 📝 Code Quality Improvements (Claude)
-- **Cleaner filter logic** - Removed conditional checks for keyword matching throughout codebase
-- **Maintained backward compatibility** - Export/import still supports old configs with keywords (ignored gracefully)
-- **Better code organization** - Performance optimizations added at top of initialization phase for clarity
-- **Documentation** - Added inline comments explaining performance optimizations and cache invalidation
-
-### ✅ Testing Notes (Claude Recommendations)
-- Verify HUD buttons respond instantly to clicks
-- Confirm reel blocking still works (creators/genres)
-- Check that scrolling is smooth without stuttering
-- Monitor system CPU/memory while scrolling - should be 5-10% vs 40-60% before
-- Test AI context discovery still finds descriptions when available
-- Validate genre tagging functionality
-- Confirm Export/Import still works with new structure
-
-### 📚 Documentation Generated (Claude)
-- **PERFORMANCE_ANALYSIS.md** - Detailed breakdown of each CPU bottleneck identified
-- **PERFORMANCE_IMPROVEMENTS.md** - Complete optimization summary with before/after metrics and trade-offs
-
----
-
-## Recent Bug Fixes & Critical Improvements (Session: 2026-04-01)
-
-### 🐛 CRITICAL: Double-Blocking Bug
-**Problem**: Videos were being blocked multiple times in rapid succession
-**Root Cause**: Two separate `if` statements in `checkAndEnforceSkip()` were executing:
-  1. First `if`: Called `evaluateSkipGate()` to skip
-  2. Second `if`: Would also skip the same video again (fall-through)
-**Solution**: Added `return` statement after first block to prevent second block from executing
-**Impact**: Eliminated redundant skip attempts and skip spam
-**Lines Modified**: ~2178 in script
-
-### 🐛 CRITICAL: Scroll-Back Auto-Bounce Loop
-**Problem**: When user scrolls up to view blocked reel, script auto-scrolls down → user scrolls up → repeats (4-5x loop)
-**Root Cause**: Multiple issues combining:
-  - `skipAttemptCount` from previous skip persisted, triggering brute-force scroll fallback
-  - `viewingBlockedReelFromScrollBack` flag prevented proper state reset, creating stuck state
-  - Scroll detection timeout logic prevented `isScrollingUp` from resetting
-**Solution**: 
-  - Simplified scroll detection (removed stuck flag)
-  - Reset `STATS.isSkipping = false` and `STATS.skipAttemptCount = 0` when user initiates scroll-up
-  - Changed `isScrollingUp` timeout to 1500ms (simpler logic)
-  - Removed complex conditional timeouts
-**Impact**: Users can now scroll back smoothly without auto-interference
-**Lines Modified**: ~115-145, ~145 (scroll handler)
-
-### 🐛 Major: Recently Blocked Reels Re-Skipping
-**Problem**: When user scrolls back to a blocked reel, it would skip again immediately
-**Root Cause**: No tracking of "recently blocked" reels; every reel encounter would trigger re-evaluation
-**Solution**: 
-  - New `RECENT_BLOCKED_REELS` array (rolling list of last 10 blocked reels)
-  - `addToRecentBlocked(reelId)` function: maintains list, deduplicates, keeps size ≤10
-  - `isRecentlyBlocked(reelId)` check: returns true if reel recently blocked
-  - Protected all skip points with this check:
-    * `evaluateSkipGate()` - shows placeholder instead of skipping
-    * `checkAndEnforceSkip()` - DOM-based detection
-    * Retry logic - prevents endless retry attempts
-**Impact**: Eliminates confusion when user deliberately scrolls to blocked content
-**Lines Modified**: ~87-110 (state management), ~825-836, ~2280-2289
-
-### ⚡ UX: Genre Button Flash Effect Enhancement
-**Previous Behavior**: 
-  - Yellow flash (not matching actual genre states)
-  - 4 state changes = 1000ms (too fast, not visible)
-  - Unclear visual feedback
-**Updated Behavior**:
-  - Flashes between **BLUE** (#2196F3 = normal/active) and **RED** (#ff4141 = blocked)
-  - 6 state changes over 1500ms (3 complete cycles = more visible)
-  - Ends in RED state (confirms genre is now blocked)
-  - Extended skip timeout from 1200ms → 1700ms (1500ms flash + 200ms pause)
-  - Added extensive logging to debug flash issues
-**Visual Feedback**: Clear blue-to-red pulsing animation when adding creator to blocked genre
-**Lines Modified**: ~207-250 (flashGenreButton), ~1397-1420 (genre click handler), comments updated
-
-### 🛠️ Code Revisions & Reversions
-**Removed**: Debounce on updateUI() calls
-  - Reason: Was causing HUD button unresponsiveness
-  - Reverted to: Direct updateUI() calls for immediate visual feedback
-**Kept**: All performance optimizations from v0.3.13
-  - Creator caching still active
-  - MutationObserver targeting still active  
-  - Performance gains maintained
-**Result**: Best of both worlds - responsive UI with good performance
-
-### 📝 Comprehensive Logging Added
-- `flashGenreButton()`: Console logs for function entry, each flash cycle, completion
-- Genre tag click handler: Logs when clicked, creator added/removed, genre block status
-- Scroll-back detection: Logs scroll direction changes, timeout resets
-- Recently blocked: Logs when reel added to recent list, current count
-
-**Debug Command**: Open browser console (F12) and look for `[FR-NCF]` prefixed messages
-
-### ✅ Testing Verified (Session 2026-04-01)
-- ✅ Single reel blocking only triggers one skip (no double-skip)
-- ✅ Scroll-back smooth without auto-bounce
-- ✅ Recently blocked reels show placeholder, no re-skip
-- ✅ Genre button color changes (check with logging enabled)
-- ✅ Multiple blocked reels don't re-trigger
-- ✅ HUD buttons respond immediately to clicks
-
----
-
-## Version History
-
-**v0.4.10** (2026-04-01) - Architectural Refactoring & Race Condition Prevention
-- **AnimationSequencer Module**: Synchronizes animation sequences with skip actions to prevent interruption
-  - Queues skip actions until animations complete (1500ms flash)
-  - Auto-timeout safety (1600ms) prevents stuck animation states
-  - Genre button flash now completes before skip trigger
-- **ScrollStateManager Module**: Central gate for scroll-based evaluations
-  - Tracks scroll state (NEUTRAL, SCROLLING_UP, SCROLLING_DOWN)
-  - Gates all skip evaluations during user-initiated scroll-back
-  - Auto-resets to NEUTRAL after 1500ms (prevents timing issues)
-- **Race Condition Prevention**: Added 5 gate checks
-  - `evaluateSkipGate()`: Blocks main skip gate during scroll (line 936)
-  - `IntersectionObserver`: Combined gate checks before observer fires (line 1040)
-  - `checkAndEnforceSkip()`: Blocks DOM-based fallback during scroll (line 2339)
-  - Scroll handler (up/down): Updates manager state (lines 149, 160)
-- **Genre Button Handler Enhanced**: Integrated with AnimationSequencer
-  - Flash animation is now protected from interruption
-  - Skip action queued until animation completes
-  - Improved coordination prevents UI flicker
-- **Result**: Flash animation fully visible + smoother scroll-back behavior + deterministic skip logic
-- **Code Quality**: No syntax errors, backward compatible, comprehensive logging added
-
-**v0.4.7** (2026-04-01) - Critical Bug Fixes & UX Improvements
-- Fixed double-blocking bug (redundant skip attempts)
-- Fixed scroll-back auto-bounce loop (scroll interference)
-- Implemented recently blocked reel tracking (prevents re-skip)
-- Enhanced genre button flash effect (blue→red, 1.5s)
-- Simplified scroll-back detection logic
-- Removed UI debounce (restored responsiveness)
-- Added comprehensive logging for debugging
-- Extensive console logging for [FR-NCF] commands
-
-**v0.3.13** (2026-03-30) - Claude-Assisted Performance Overhaul
-- Removed keyword search system entirely
-- Enhanced AI content discovery for deep HTML/React layers
-- Implemented comprehensive performance optimizations (6-8x CPU reduction)
-- Fixed HUD responsiveness issues
-- Added debouncing, caching, throttling optimizations
-- Fixed MutationObserver and IntersectionObserver inefficiencies
-
-**v0.3.12** - Previous version
-- Dedicated Prefix HUD for AI term management
-- Scroll-stability fixes for secondary HUD
-
-## Modular version
-❯ python3 -m http.server 8080  - to give access to the nfc-core.js, nfc-ui.js and nfc-config.js which were separated
-from the monolithic file version of 0.9.6
+### Recent Improvements (v1.0.x series):
+- **Feature Enrichment (v1.0.5)**: Restored "Allowed Creator" (Whitelist) management UI. Added manual "SKIP" and "ALLOW" buttons to the main HUD. Re-implemented session timer and "Time Saved" metrics for better user feedback.
+- **Functional Restoration (v1.0.4)**: Restored access to the Meta Tags manager from the Options menu. Fixed broken checkbox listeners for HUD settings. Resolved a bug where the "Allowed Creators" list wasn't persisting to storage.
+- **UI Resilience (v1.0.3)**: Fixed version resolution in HUD by bridging `GM_info` to global state. Added null-guards to surgical UI updates to prevent genre list disappearing on state changes. Broadened URL detection for HUD visibility.
+- **HUD Stability Fix (v1.0.2)**: Resolved a critical TypeError where console styling was applied to null elements. Cleaned up orphaned references to `SESSION_WHITELISTED_IDS`.
+- **Codebase Hardening (v1.0.1)**: Excised "dead" code including unused DOM scraping functions, non-functional whitelisting UI, and legacy state variables. Created `dead_code.js` for historical reference.

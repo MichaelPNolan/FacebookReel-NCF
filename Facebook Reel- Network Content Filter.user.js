@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.9.9
+// @version     1.0.5
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -17,6 +17,9 @@
 
 (() => {
   'use strict';
+
+  // Bridge privileged info to modular state
+  if (typeof GM_info !== 'undefined') STATS.version = GM_info.script.version;
 
   let lastScrollTop = 0;
   const initScrollBackDetection = () => {

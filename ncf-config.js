@@ -77,20 +77,17 @@ console.log(`[FR-NCF-Config] Hydrated ${BLOCKED_CREATORS.size} creators and ${Ob
 
 const CREATOR_DATA_MAP = new Map(); 
 const METADATA_MAP = new Map();     
-const SESSION_WHITELISTED_IDS = new Set();
 const SESSION_REEL_REGISTRY = new Map(); 
 const MAX_REGISTRY_SIZE = 100;
 
-const PERSISTENT_STATS = loadObj('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0 });
+const PERSISTENT_STATS = loadObj('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0, timeSaved: 0 });
 const SETTINGS = loadObj('fr_ncf_settings', {
   hideCounts: false,
   hideCurr: false,
-  hideLast: false,
   genreSortMode: 0,
   genreDenseMode: false,
   dontKillMedia: false,
   debugMode: false,
-  analyticsEnabled: false,
   consoleHudLeft: '500px',
   consoleHudTop: '20px',
   consoleHudWidth: '450px',
@@ -103,56 +100,40 @@ const SETTINGS = loadObj('fr_ncf_settings', {
 });
 
 const STATS = {
+  version: '1.0.0', // Fallback, updated by main script
   total: PERSISTENT_STATS.total || 0,
   blocked: PERSISTENT_STATS.blocked || 0,
+  timeSaved: PERSISTENT_STATS.timeSaved || 0,
   requests: PERSISTENT_STATS.requests || 0,
   error: '',
   lastBlockedCreator: PERSISTENT_STATS.lastBlockedCreator || 'None',
-  previousReelId: null,
-  lastSkippedCreator: '',
-  skipAttemptCount: 0,
   isSkipping: false,
-  authorRetryCount: 0,
   statNum: 0,
-  lastSkippedVideoSrc: '',
   sessionStartTime: Date.now(),
   lastSkipTime: 0, // v0.9.3: Track last skip to prevent loops
   cachedCreator: null,
   lastCachedId: null,
   lastMetaContext: null,
   currentReelId: null,
-  scannedScriptsCount: 0,
   activeCreatorName: null,
-  currentVideoSrc: '',
   log: [],
   isOptionsOpen: false,
   isMinimized: false,
   managingGenre: null,
   animatingGenreName: null,
   managingMetaTags: false,
+  managingWhitelist: false,
   genreManagerPage: 0,
   isConsoleOpen: false,
   consoleLogs: [], // v0.4.2: Debug console messages
   discoveredTextStream: [],
   reelIdLogs: [],
   consoleMode: 'logs',
-  blockMethodStats: {
-    network: 0,
-    creator: 0,
-    genre: 0,
-    domCreator: 0,
-    domGenre: 0,
-    retries: 0
-  },
-  blockedList: [],
-  reelsSinceLastReport: 0,
-  patternFrequency: {},
-  sourceFrequency: {},
-  harvestedTexts: []
 };
 
 const saveFilters = () => {
   saveSet('fr_ncf_creators', BLOCKED_CREATORS);
+  saveSet('fr_ncf_allowed', ALLOWED_CREATORS);
   saveObj('fr_ncf_meta_tags', META_TEXT_TAGS);
   saveObj('fr_ncf_genres', GENRE_DATA);
 };
@@ -165,6 +146,7 @@ const saveStats = () => {
       requests: STATS.requests, 
       total: STATS.total, 
       blocked: STATS.blocked, 
+      timeSaved: STATS.timeSaved,
       lastBlockedCreator: STATS.lastBlockedCreator 
     });
   }, 2000);
