@@ -1,7 +1,7 @@
 # Project: Facebook Reel - Network Content Filter
 ## Project Status (as of April 6, 2026)
 
-### Current Version: v0.8.4
+`### Current Version: v0.8.17
 - Network-level filtering of Facebook Reels via GraphQL interception
 - Advanced creator filtering with block/allow lists
 - Metadata pattern detection for automated content identification
@@ -11,6 +11,8 @@
 - Performance optimizations including debounced updates and caching
 - Optional analytics and debug modes
 
+### Recent Improvements (v0.8.x series):
+- **Configurable Meta Sources (v0.8.17)**: Added options in the console HUD to toggle individual metadata scraping sources. Updated `findReelMetaContext` to respect these toggles for granular debugging of pattern discovery.
 ### Recent Improvements (v0.8.x series):
 - **Persistent Identity handles (v0.8.4)**: Implemented `data-ncf-id` tagging on blocked containers to prevent identity loss during navigation. Blocked reels now correctly maintain their sequence and session numbering in logs.
 - **Non-Blind Identity Tracking (v0.8.3)**: Ensured HUD and logs correctly identify blocked reels by prioritizing Registry data over the (often stripped) DOM. Added `[BLOCKED]` status tags to navigation logs.
