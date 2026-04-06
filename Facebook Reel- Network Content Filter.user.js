@@ -10,10 +10,11 @@
 // @grant       GM_getValue
 // @grant       GM_setValue
 // @grant       unsafeWindow
+// @grant       GM_addStyle
 // ==/UserScript==
 
 /*
-  Mission Statement: This script is to help people fight against doomscrolling misinformation, distraction, 
+  Mission Statement: This script is to help people fight against doomscrolling misinformation, distraction,
   inappropriate content or whatever variation is what the user deems helpful to take back their time. 
   Metadata analysis can help fight algorithms forced on users when leveraged to generate good software.
   Code is the architecture of our digital experience; let us build it with intentionality and respect for the human mind.
@@ -22,7 +23,130 @@
 (() => {
   'use strict';
 
+  const UI_STYLES = `
+    .fr-ncf-hud {
+        position: fixed; background-color: rgba(15, 15, 15, 0.95);
+        color: #00ff41; padding: 10px 15px; border-radius: 6px;
+        font-size: 11px; font-family: monospace; border: 1px solid #00ff41;
+        box-shadow: 0 0 15px rgba(0, 255, 65, 0.3); overflow-y: auto;
+        z-index: 2147483647; pointer-events: auto;
+    }
+    #fr-ncf-overlay { bottom: 100px; left: 20px; opacity: 0.6; max-height: calc(100vh - 150px); }
+    #fr-ncf-overlay.minimized { bottom: 20px; width: 180px; max-height: none; overflow-y: hidden; }
+
+    #fr-secondary-hud {
+        position: fixed; bottom: 100px; width: 200px; z-index: 2147483646;
+        background-color: rgba(15, 15, 15, 0.95); color: #00ff41; padding: 10px;
+        border-radius: 6px; font-size: 11px; font-family: monospace;
+        border: 1px solid #2196F3; box-shadow: 0 0 15px rgba(33, 150, 243, 0.3);
+        max-height: calc(100vh - 150px); overflow-y: auto;
+    }
+
+    #fr-console-hud {
+        position: fixed; top: 3vh; bottom: 3vh; width: 400px; z-index: 2147483645;
+        background-color: rgba(10, 10, 10, 0.97); color: #00ff41; padding: 10px;
+        border-radius: 6px; font-size: 10px; font-family: monospace; border: 1px solid #00ff41;
+        box-shadow: 0 0 20px rgba(0, 255, 65, 0.3); display: flex; flex-direction: column;
+        overflow: hidden; word-wrap: break-word; white-space: pre-wrap; opacity: 0.97;
+    }
+
+    .fr-btn-main { background: #222; color: #0f4; border: 1px solid #0f4; cursor: pointer; margin: 2px; padding: 2px 5px; font-size: 10px; }
+    .fr-btn-mini { background: #111; color: #0f4; border: 1px solid #444; cursor: pointer; padding: 0 4px; font-size: 10px; line-height: 1.2; height: 18px; }
+
+    .fr-genre-tag, .fr-genre-toggle { cursor: pointer; border: 2px solid; font-weight: bold; background: #111; color: #00ff41; margin: 2px; padding: 2px 4px; font-size: 9px; }
+    .fr-genre-dense .fr-genre-tag, .fr-genre-dense .fr-genre-toggle { margin: 0; padding: 1px 4px; font-size: 14px; }
+
+    .fr-genre-tag.managing { color: #ffff00; border-color: #ffff00; box-shadow: 0 0 10px rgba(255, 255, 0, 0.4); }
+    .fr-genre-tag.match { color: #2196F3; border-color: #2196F3; }
+    .fr-genre-tag.blocked { color: #ff4141; border-color: #ff4141; }
+    .fr-genre-tag.match.blocked { color: #ff4141; border-color: #2196F3; box-shadow: 0 0 15px rgba(33, 150, 243, 0.8); }
+    .fr-genre-toggle.blocked { background: #411; }
+
+    .fr-ncf-placeholder {
+        position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+        background-color: #0a0a0a; color: #e4e6eb; display: flex; flex-direction: column;
+        justify-content: center; align-items: center; z-index: 100;
+        font-family: Segoe UI, Helvetica, Arial, sans-serif; text-align: center;
+        padding: 30px; box-sizing: border-box; border: 1px solid #333;
+    }
+    .fr-ncf-placeholder .shield { font-size: 64px; margin-bottom: 20px; filter: drop-shadow(0 0 10px rgba(255,65,65,0.3)); }
+    .fr-ncf-placeholder .title { font-size: 24px; font-weight: 800; color: #ff4141; margin-bottom: 15px; letter-spacing: 0.5px; }
+    .fr-ncf-placeholder .meta-row { font-size: 14px; color: #b0b3b8; margin-bottom: 8px; }
+    .fr-ncf-placeholder .meta-row strong { color: #e4e6eb; }
+    .fr-ncf-placeholder .desc-box { font-size: 13px; line-height: 1.5; color: #8a8d91; max-width: 320px; background: rgba(255,255,255,0.05); padding: 15px; border-radius: 8px; }
+    .fr-ncf-placeholder .footer-note { margin-top: 15px; font-size: 11px; color: #8a8d91; }
+
+    .fr-ncf-unblock-temp { background: #1877f2; border: none; color: white; padding: 8px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; margin: 5px; }
+    .fr-ncf-untag-genre { background: #444; border: 1px solid #666; color: #eee; padding: 8px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; margin: 5px; white-space: nowrap; }
+    .fr-ncf-scrollback-indicator { position: absolute; top: 10px; right: 10px; background: #ff7a00; color: #fff; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; }
+
+    @keyframes fr-ncf-flash-red-blue {
+        0%, 33%, 66%, 100% { color: #2196F3; border-color: #2196F3; box-shadow: 0 0 20px rgba(33, 150, 243, 0.9); }
+        16%, 50%, 83% { color: #ff4141; border-color: #ff4141; box-shadow: 0 0 20px rgba(255, 65, 65, 0.9); }
+    }
+    .fr-ncf-flash-blocked { animation: fr-ncf-flash-red-blue 1.5s ease-in-out forwards !important; }
+
+    #fr-ctx-menu {
+        position: fixed; background-color: #111; border: 1px solid #00ff41;
+        z-index: 2147483647; display: flex; flex-direction: column;
+        padding: 2px; box-shadow: 5px 5px 15px rgba(0,0,0,0.5);
+    }
+    .fr-ctx-item {
+        background: none; border: none; color: #00ff41; textAlign: left;
+        padding: 6px 12px; cursor: pointer; fontSize: 11px; fontFamily: monospace;
+    }
+    .fr-ctx-item:hover { background: #222; }
+
+    #fr-console-scroll {
+        font-size: 9px; flex: 1; overflow-y: auto; scroll-behavior: auto;
+        border: 1px solid #002200; background: rgba(0,5,0,0.5);
+    }
+    .fr-log-text-entry { margin: 3px 0; padding: 3px; background: #002200; border-left: 2px solid #00cc00; padding-left: 4px; }
+    .fr-log-id-entry { margin: 2px 0; border-bottom: 1px solid #003300; padding-bottom: 2px; color: #ff00ff; }
+    .fr-log-debug-entry { margin: 2px 0; border-bottom: 1px solid #003300; padding-bottom: 2px; }
+
+    .fr-stats-container { cursor: context-menu; border-bottom: 1px solid #222; margin-bottom: 4px; padding-bottom: 2px; }
+    .fr-log-container { margin-top: 8px; border-top: 1px solid #333; padding-top: 5px; height: 85px; overflow: hidden; box-sizing: border-box; }
+    .fr-log-entry { font-size: 9px; color: #ffff00; height: 12px; line-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .fr-secondary-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; border-bottom: 1px solid #2196F3; padding-bottom: 4px; }
+    .fr-secondary-header.meta { border-bottom-color: #ffff00; }
+    .fr-secondary-item { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; border-bottom: 1px solid #222; padding: 2px 0; }
+    .fr-secondary-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+
+    .fr-console-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; border-bottom: 2px solid #00ff41; padding-bottom: 4px; }
+    .fr-console-summary { color: #00ff41; margin-bottom: 8px; padding: 4px; background: #001a00; border-left: 2px solid #00ff41; font-size: 9px; }
+    .fr-console-summary.paused { color: #ff9800; border-left-color: #ff9800; }
+
+    .fr-meta-section { margin-top: 8px; border-top: 1px solid #333; padding-top: 5px; display: flex; align-items: center; gap: 8px; }
+    .fr-meta-display { color: #fff; font-size: 9px; font-style: italic; line-height: 1.2; white-space: pre-wrap; max-width: min(25vw, 350px); overflow-wrap: break-word; margin-top: 2px; }
+    
+    .fr-option-row { display: flex; align-items: center; margin-bottom: 5px; cursor: pointer; }
+    .fr-option-row input { pointer-events: none; margin-right: 8px; }
+
+    .fr-placeholder-overlay {
+        font-family: Segoe UI, Helvetica, Arial, sans-serif;
+        text-align: center;
+        color: #e4e6eb;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+  `;
+
+  // Inject Styles
+  if (typeof GM_addStyle !== 'undefined') {
+      GM_addStyle(UI_STYLES);
+  } else {
+      const style = document.createElement('style');
+      style.textContent = UI_STYLES;
+      (document.head || document.documentElement).appendChild(style);
+  }
+
   const win = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;
+
+  // Helper for consistent logging and token saving
+  const log = (...msg) => console.log('[FR-NCF]', ...msg);
 
   // Load filters from localStorage or use defaults
   const loadSet = (key, defaults) => {
@@ -39,7 +163,7 @@
       if (data) return new Set(data);
     } catch (e) {
       console.error(`[FR-NCF] Error loading set ${key}:`, e);
-    }
+    } 
     return new Set(defaults);
   };
 
@@ -57,7 +181,7 @@
       if (data) return data;
     } catch (e) {
       console.error(`[FR-NCF] Error loading object ${key}:`, e);
-    }
+    } 
     return defaults;
   };
 
@@ -100,7 +224,7 @@
       // Prioritize network data if available
       if (CREATOR_DATA_MAP.has(reelId)) {
           creatorName = CREATOR_DATA_MAP.get(reelId);
-          console.log(`[FR-NCF] RegisterReel: Using network creator for ${reelId}: ${creatorName}`);
+          log(`RegisterReel: Using network creator for ${reelId}: ${creatorName}`);
       }
 
       // Fallback to DOM scraping if network data is missing
@@ -108,7 +232,7 @@
           const activeReel = getActiveReel();
           if (activeReel) {
               creatorName = getReelAuthor(activeReel);
-              console.log(`[FR-NCF] RegisterReel: Using DOM creator for ${reelId}: ${creatorName}`);
+              log(`RegisterReel: Using DOM creator for ${reelId}: ${creatorName}`);
           }
       }
 
@@ -118,13 +242,13 @@
           if (creatorName && creatorName !== 'Unknown') {
               entry.name = creatorName;
           }
-          if (isBlocked) entry.isBlocked = true;
+          if (isBlocked) entry.isBlocked = true; 
           entry.timestamp = Date.now();
       } else {
           if (SESSION_REEL_REGISTRY.size >= MAX_REGISTRY_SIZE) {
               const oldestKey = SESSION_REEL_REGISTRY.keys().next().value;
               SESSION_REEL_REGISTRY.delete(oldestKey);
-              console.log(`[FR-NCF] Registry: Removed oldest entry for ${oldestKey}`);
+              log(`Registry: Removed oldest entry for ${oldestKey}`);
           }
           SESSION_REEL_REGISTRY.set(reelId, {
               name: creatorName || 'Unknown',
@@ -132,7 +256,7 @@
               timestamp: Date.now(),
               statNum: null // Assigned when first logged
           });
-          console.log(`[FR-NCF] Registry: Added ${reelId}: ${creatorName || 'Unknown'}`);
+          log(`Registry: Added ${reelId}: ${creatorName || 'Unknown'}`);
       }
   };
 
@@ -168,7 +292,7 @@
                   updatedLog = updatedLog.replace('[BLOCKED]', '[BLOCKED] [AUTOSKIP]');
               }
               STATS.reelIdLogs[STATS.reelIdLogs.length - 1] = updatedLog;
-              console.log(`[FR-NCF] Log Updated: ${STATS.reelIdLogs[STATS.reelIdLogs.length - 1]}`);
+              log(`Log Updated: ${STATS.reelIdLogs[STATS.reelIdLogs.length - 1]}`);
               updateUI();
           }
           return;
@@ -201,7 +325,7 @@
           const logEntry = `[#${assignedNum}] ${dirTag}${statusTag}ID: ${reelId} | [BY] ${currentName}`;
 
           if (STATS.reelIdLogs.length > 200) STATS.reelIdLogs.shift();
-          STATS.reelIdLogs.push(logEntry);
+          STATS.reelIdLogs.push(logEntry); 
           console.log(`[FR-NCF] Reel Navigation: ${logEntry}`);
           updateUI();
       }
@@ -223,7 +347,7 @@
     if (index > -1) RECENT_SKIP_IDS.splice(index, 1);
     RECENT_SKIP_IDS.push(reelId);
     if (RECENT_SKIP_IDS.length > MAX_RECENT_SKIPS) RECENT_SKIP_IDS.shift();
-    console.log(`[FR-NCF] Added to recent skips: ${reelId}`);
+    log(`Added to recent skips: ${reelId}`);
   };
   
   /**
@@ -269,19 +393,19 @@
           // CRITICAL: Reset skip state when user initiates scroll-back
           // This prevents brute-force auto-scroll fallback from triggering
           STATS.isSkipping = false;
-          STATS.skipAttemptCount = 0;
-          console.log('[FR-NCF] Scroll-back detected: Scroll up in progress');
+          STATS.skipAttemptCount = 0; 
+          log('Scroll-back detected: Scroll up in progress');
         } else if (scrollDelta > 0) {
           // Scrolling down (positive delta) - normal feed navigation
           // Reset scroll-back state when user scrolls down
           isScrollingUp = false;
           ScrollStateManager.setState(2); // SCROLLING_DOWN state
           clearTimeout(scrollBackTimeout);
-          console.log('[FR-NCF] Scroll-back cleared: User scrolled down');
+          log('Scroll-back cleared: User scrolled down');
         }
       }
       
-      // Reset isScrollingUp after 1500ms of no scroll activity
+      // Reset isScrollingUp after 1500ms of no scroll activity 
       clearTimeout(scrollBackTimeout);
       scrollBackTimeout = setTimeout(() => {
         isScrollingUp = false;
@@ -315,7 +439,7 @@
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
     saveSet('fr_ncf_meta_tags', META_TEXT_TAGS);
     saveObj('fr_ncf_genres', GENRE_DATA);
-    console.log('[FR-NCF] Filters saved to script storage.');
+    log('Filters saved to script storage.');
   };
 
   // Debounced saving to prevent storage I/O loops
@@ -352,7 +476,7 @@
   const flashGenreButton = (button) => {
     if (!button) {
       console.error('[FR-NCF] flashGenreButton called with null button!');
-      return;
+      return; 
     }
     
     const genreName = button.getAttribute('data-name');
@@ -363,7 +487,7 @@
     // We just need to wait for the animation duration and then clean up.
     
     const cleanup = () => {
-      console.log(`[FR-NCF] flashGenreButton: Animation finished for "${genreName}"`);
+      log(`flashGenreButton: Animation finished for "${genreName}"`);
       STATS.animatingGenreName = null;
       updateUI();
       AnimationSequencer.animationComplete();
@@ -426,14 +550,14 @@
       queueSkipAction(action) {
         queuedSkipAction = action;
         
-        if (animationInProgress) {
-          console.log('[FR-NCF] AnimationSequencer: Skip action queued (animation in progress)');
+        if (animationInProgress) { 
+          log('AnimationSequencer: Skip action queued (animation in progress)');
         } else {
-          console.log('[FR-NCF] AnimationSequencer: Executing skip action immediately');
+          log('AnimationSequencer: Executing skip action immediately');
           action();
         }
       },
-      
+       
       /**
        * Marks animation as complete, allowing queued actions to proceed.
        */
@@ -441,7 +565,7 @@
         animationInProgress = false;
         clearTimeout(animationTimeout);
         if (queuedSkipAction) {
-          console.log('[FR-NCF] AnimationSequencer: Animation complete, executing queued action');
+          log('AnimationSequencer: Animation complete, executing queued action');
           queuedSkipAction();
           queuedSkipAction = null;
         }
@@ -455,10 +579,10 @@
         animationInProgress = true;
         clearTimeout(animationTimeout);
         animationTimeout = setTimeout(() => {
-          console.warn('[FR-NCF] AnimationSequencer: Auto-timeout (animation took too long)');
+          log('AnimationSequencer: Auto-timeout (animation took too long)');
           this.animationComplete();
         }, 1600);
-        console.log('[FR-NCF] AnimationSequencer: Animation started');
+        log('AnimationSequencer: Animation started');
       }
     };
   })();
@@ -482,10 +606,10 @@
         if (newState !== STATE_ENUM.NEUTRAL) {
           stateTimeout = setTimeout(() => {
             currentState = STATE_ENUM.NEUTRAL;
-            console.log('[FR-NCF] ScrollStateManager: State reset to NEUTRAL after timeout');
+            log('ScrollStateManager: State reset to NEUTRAL after timeout');
           }, 1200); // v0.5.4: Extended to 1200ms to allow 'smooth' scroll and snap-lock to settle
-          console.log(`[FR-NCF] ScrollStateManager: State changed to ${newState === STATE_ENUM.SCROLLING_UP ? 'SCROLLING_UP' : 'SCROLLING_DOWN'}`);
-        }
+          log(`ScrollStateManager: State changed to ${newState === STATE_ENUM.SCROLLING_UP ? 'SCROLLING_UP' : 'SCROLLING_DOWN'}`);
+        } 
       },
       
       /**
@@ -494,7 +618,7 @@
        */
       canEvaluateSkip() {
         const safe = currentState === STATE_ENUM.NEUTRAL;
-        if (!safe) {
+        if (!safe) { 
           console.log(`[FR-NCF] ScrollStateManager: Blocking evaluation - in state ${currentState}`);
         }
         return safe;
@@ -529,7 +653,7 @@
     return cachedCreator;
   };
 
-  console.log('[FR-NCF] Script Loading...');
+  log('Script Loading...');
 
   /**
    * Modular Navigation: Dispatches a trusted ArrowDown event.
@@ -541,7 +665,7 @@
     const nextButton = document.querySelector('div[aria-label="Next Card"][role="button"]') || 
                        document.querySelector('div[aria-label="Next"][role="button"]');
     if (nextButton) {
-      nextButton.click();
+      nextButton.click(); 
       console.log('[FR-NCF] Navigation triggered: Button Click (Next Card)');
       return;
     }
@@ -586,10 +710,10 @@
         console.log('[FR-NCF] Navigation: scrollIntoView triggered on next reel sibling');
         activeReel.nextElementSibling.scrollIntoView({ behavior: 'auto', block: 'start' });
       } else if (STATS.skipAttemptCount > 0) {
-        // Ultimate fallback if no sibling is found
+        // Ultimate fallback if no sibling is found 
         scrollContainer.scrollBy({ top: win.innerHeight || 900, behavior: 'instant' });
-        console.log('[FR-NCF] Navigation: Brute force scroll fallback');
-      }
+        log('Navigation: Brute force scroll fallback');
+      } 
     }
     console.log('[FR-NCF] Navigation triggered: Keystroke & Snap-Friendly Scroll');
   };
@@ -612,7 +736,7 @@
             m.src = ""; m.removeAttribute("src"); m.load();
             m.remove();
           } catch (e) { m.remove(); }
-        });
+        }); 
         console.log(`[FR-NCF] Aggressive Media Cleanup: Killed ${media.length} elements in blocked container.`);
       }
     };
@@ -620,7 +744,7 @@
     killVideos(container);
 
     // v0.8.4: Persistent Identity Handle
-    // Ensure the container "remembers" its identity even after video elements are removed.
+    // Ensure the container "remembers" its identity even after video elements are removed. 
     const id = STATS.currentReelId || container.id;
     if (id && /^\d+$/.test(id)) container.setAttribute('data-ncf-id', id);
 
@@ -634,7 +758,7 @@
           }
         }
       });
-      observer.observe(container, { childList: true, subtree: true });
+      observer.observe(container, { childList: true, subtree: true }); 
       container._ncfObserver = observer;
     }
 
@@ -647,7 +771,7 @@
           const indicator = document.createElement('div');
           indicator.className = 'fr-ncf-scrollback-indicator';
           indicator.style.cssText = 'position:absolute; top:10px; right:10px; background:#ff7a00; color:#fff; padding:4px 8px; border-radius:4px; font-size:11px; font-weight:bold;';
-          indicator.textContent = '↑ Scrolled Back';
+          indicator.textContent = '↑ Scrolled Back'; 
           existingPlaceholder.appendChild(indicator);
         }
       }
@@ -661,49 +785,42 @@
 
     const placeholder = document.createElement('div');
     placeholder.className = 'fr-ncf-placeholder';
-    Object.assign(placeholder.style, {
-      position: 'absolute', top: '0', left: '0', width: '100%', height: '100%',
-      backgroundColor: '#0a0a0a', color: '#e4e6eb',
-      display: 'flex', flexDirection: 'column',
-      justifyContent: 'center', alignItems: 'center',
-      zIndex: '100', fontFamily: 'Segoe UI, Helvetica, Arial, sans-serif',
-      textAlign: 'center', padding: '30px', boxSizing: 'border-box', border: '1px solid #333'
-    });
     
     let actionButtonsHtml = `
-      <button class="fr-ncf-unblock-temp" style="background: #1877f2; border: none; color: white; padding: 8px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; margin: 5px;">
+      <button class="fr-ncf-unblock-temp">
         Unblock Video/Audio
       </button>
     `;
 
     if (blockingGenreName) {
       actionButtonsHtml += `
-        <button class="fr-ncf-untag-genre" style="background: #444; border: 1px solid #666; color: #eee; padding: 8px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; margin: 5px;">
+        <button class="fr-ncf-untag-genre">
           Remove from ${blockingGenreName}
         </button>
       `;
     }
 
     placeholder.innerHTML = `
-      <div style="font-size: 64px; margin-bottom: 20px; filter: drop-shadow(0 0 10px rgba(255,65,65,0.3));">🛡️</div>
-      <div style="font-size: 24px; font-weight: 800; color: #ff4141; margin-bottom: 15px; letter-spacing: 0.5px;">REEL BLOCKED</div>
-      <div style="font-size: 14px; color: #b0b3b8; margin-bottom: 8px;">
-        Filtered by: <strong style="color: #e4e6eb;">${reason}</strong>
+      <div class="shield">🛡️</div>
+      <div class="title">REEL BLOCKED</div>
+      <div class="meta-row">
+        Filtered by: <strong>${reason}</strong>
       </div>
-      <div style="font-size: 14px; color: #b0b3b8; margin-bottom: 25px;">
-        Creator: <strong style="color: #e4e6eb;">${creator || 'Unknown'}</strong>
+      <div class="meta-row" style="margin-bottom: 25px;">
+        Creator: <strong>${creator || 'Unknown'}</strong>
       </div>
-      <div style="font-size: 13px; line-height: 1.5; color: #8a8d91; max-width: 320px; background: rgba(255,255,255,0.05); padding: 15px; border-radius: 8px;">
+      <div class="desc-box">
         This content was identified as a blocked creator or genre match. 
         Video and Audio elements have been removed to preserve your focus.
       </div>
       <div style="display: flex; flex-wrap: wrap; justify-content: center; margin-top: 25px;">
         ${actionButtonsHtml}
       </div>
-      <div style="margin-top: 15px; font-size: 11px; color: #8a8d91;">(Requires scroll away/back to reload content)</div>
+      <div class="footer-note">(Requires scroll away/back to reload content)</div>
     `;
 
-    placeholder.querySelector('.fr-ncf-unblock-temp').onclick = (e) => {
+    placeholder.querySelector('.fr-ncf-unblock-temp').onmousedown = (e) => {
+      if (e.button !== 0) return;
       e.stopPropagation();
       const id = STATS.currentReelId || container.id;
       if (id) SESSION_WHITELISTED_IDS.add(id);
@@ -712,7 +829,8 @@
     };
 
     if (blockingGenreName) {
-      placeholder.querySelector('.fr-ncf-untag-genre').onclick = (e) => {
+      placeholder.querySelector('.fr-ncf-untag-genre').onmousedown = (e) => {
+        if (e.button !== 0) return;
         e.stopPropagation();
         const index = GENRE_DATA[blockingGenreName].creators.indexOf(creator);
         if (index > -1) {
@@ -745,7 +863,7 @@
     
     // Return cached result for same node
     if (nodeId && nodeId === cachedMetaContextId) {
-      return cachedMetaContext;
+      return cachedMetaContext; 
     }
 
     // v0.5.9: Start with metadata intercepted from network if available
@@ -774,7 +892,7 @@
       if (cleanedText.match(/^(video|play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|like|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
 
       seenTexts.add(cleanedText);
-      discoveredTexts.push({ source, text: cleanedText, isTagMatch });
+      discoveredTexts.push({ source, text: cleanedText, isTagMatch }); 
       return true;
     };
 
@@ -784,8 +902,8 @@
       const tag = media.tagName.toLowerCase();
       const label = media.getAttribute('aria-label');
       const title = media.getAttribute('title');
-      if (label) addDiscovery(`${tag}[aria-label]`, label, isMetaTagMatch(label));
-      if (title) addDiscovery(`${tag}[title]`, title, isMetaTagMatch(title));
+      if (label) addDiscovery(`${tag}[aria-label]`, label, isMetaTagMatch(label)); 
+      if (title) addDiscovery(`${tag}[title]`, title, isMetaTagMatch(title)); 
     }
 
     // SOURCE 2: aria-describedby & aria-labelledby (Official accessibility descriptions)
@@ -795,7 +913,7 @@
           const ids = media.getAttribute(attr).split(' ');
           ids.forEach(id => {
             const el = document.getElementById(id.trim());
-            const text = el?.textContent?.trim();
+            const text = el?.textContent?.trim(); 
             if (text) addDiscovery(attr, text, isMetaTagMatch(text));
           });
         }
@@ -807,8 +925,8 @@
     allAria.forEach(el => {
       if (el === media) return;
       const label = el.getAttribute('aria-label');
-      const desc = el.getAttribute('aria-description');
-      if (label) addDiscovery('aria-label', label, isMetaTagMatch(label));
+      const desc = el.getAttribute('aria-description'); 
+      if (label) addDiscovery('aria-label', label, isMetaTagMatch(label)); 
       if (desc) addDiscovery('aria-desc', desc, isMetaTagMatch(desc));
     });
 
@@ -822,7 +940,7 @@
     dynamicText.forEach(el => {
       // Skip interactive elements
       if (el.querySelector('button, a, input')) return;
-      const text = el.textContent?.trim();
+      const text = el.textContent?.trim(); 
       if (text && text.length > 3 && text.length < 1000) {
         addDiscovery('dynamic_text', text, isMetaTagMatch(text));
       }
@@ -831,7 +949,7 @@
     // SOURCE 5: Source elements & SVG titles
     const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
     extras.forEach(el => {
-      const text = (el.getAttribute('alt') || el.textContent)?.trim();
+      const text = (el.getAttribute('alt') || el.textContent)?.trim(); 
       if (text) addDiscovery(el.tagName.toLowerCase(), text, isMetaTagMatch(text));
     });
 
@@ -839,7 +957,7 @@
     const dataEls = reelNode.querySelectorAll('[data-desc], [data-description], [data-content], [data-text], [data-caption]');
     dataEls.forEach(el => {
       const text = (el.getAttribute('data-desc') || el.getAttribute('data-description') || el.getAttribute('data-content') || el.getAttribute('data-text') || el.getAttribute('data-caption'))?.trim();
-      if (text) addDiscovery('data-attr', text, isMetaTagMatch(text));
+      if (text) addDiscovery('data-attr', text, isMetaTagMatch(text)); 
     });
 
     // SOURCE 7: Hidden Metadata Divs
@@ -857,7 +975,7 @@
       ['aria-labelledby', 'aria-describedby'].forEach(attr => {
         if (el.hasAttribute(attr)) {
           const ids = el.getAttribute(attr).split(' ');
-          ids.forEach(id => {
+          ids.forEach(id => { 
             const labelEl = document.getElementById(id.trim());
             const text = labelEl?.textContent?.trim();
             if (text) addDiscovery(`broad_${attr}`, text, isMetaTagMatch(text));
@@ -871,7 +989,7 @@
     if (parent) {
       const nearby = parent.querySelectorAll('div, span, p');
       nearby.forEach(el => {
-        if (el.contains(media || reelNode) || el.querySelector('button, a')) return;
+        if (el.contains(media || reelNode) || el.querySelector('button, a')) return; 
         const text = el.textContent?.trim();
         if (text && text.length > 8 && text.length < 300) {
           const isTag = isMetaTagMatch(text);
@@ -916,7 +1034,7 @@
    */
   const hookConsole = () => {
     if (!win.console._isNCFHooked) {
-      const originalLog = win.console.log;
+      const originalLog = win.console.log; 
       win.console.log = function(...args) {
         originalLog.apply(console, args);
         
@@ -929,7 +1047,7 @@
         }).join(' ');
         
         // Only store NCF-related logs
-        if (msg.includes('[FR-NCF]')) {
+        if (msg.includes('[FR-NCF]')) { 
           const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
           STATS.consoleLogs.push(`[${timestamp}] ${msg}`);
           if (STATS.consoleLogs.length > 100) STATS.consoleLogs.shift();
@@ -944,7 +1062,7 @@
    * This captures auto-generated metadata descriptions before they hit the DOM.
    */
   const hookFbt = () => {
-    if (win.fbt && win.fbt._ && !win.fbt._isNCFHooked) {
+    if (win.fbt && win.fbt._ && !win.fbt._isNCFHooked) { 
       const original = win.fbt._;
       win.fbt._ = function(string, args, options) {
         const result = original.apply(this, arguments);
@@ -953,7 +1071,7 @@
           STATS.lastMetaContext = result;
         }
         return result;
-      };
+      }; 
       win.fbt._isNCFHooked = true;
       console.log('[FR-NCF] Deep Hook: Internal string engine (fbt) intercepted.');
     }
@@ -966,7 +1084,7 @@
     // CRITICAL GATE: Don't evaluate skip logic while user is scrolling
     // This prevents race conditions between multiple observers
     if (!ScrollStateManager.canEvaluateSkip() && !force) {
-      console.log('[FR-NCF] evaluateSkipGate blocked by scroll state manager');
+      log('evaluateSkipGate blocked by scroll state manager');
       return;
     }
     
@@ -997,7 +1115,7 @@
       const isSameVideo = activeMedia?.src && (activeMedia.src === STATS.lastSkippedVideoSrc);
 
       if (hasNotFired && !isSameVideo) {
-        console.log(`[FR-NCF] evaluateSkipGate: New content block [${reason}] -> ${STATS.currentReelId}`);
+        log(`evaluateSkipGate: New content block [${reason}] -> ${STATS.currentReelId}`);
         SESSION_HANDLED_IDS.add(STATS.currentReelId);
         
         const blockMethod = isBannedId ? 'network' : 'dom';
@@ -1040,7 +1158,7 @@
           const videoId = getReelId(entry.target) || getReelAuthor(entry.target);
           
           if (videoId && videoId !== STATS.currentReelId) {
-            console.log(`[FR-NCF] Observer Intersection: ${STATS.currentReelId} -> ${videoId}`);
+            log(`Observer Intersection: ${STATS.currentReelId} -> ${videoId}`);
             // Don't update STATS.currentReelId here - let checkAndEnforceSkip handle it
             // to ensure proper transition logic for activeCreatorName/previousCreatorName
             cachedCreator = null; 
@@ -1076,7 +1194,7 @@
                 evaluateSkipGate(true);
               }
             }
-            debouncedUpdateUI();
+            updateUI();
           }
         }
       });
@@ -1106,7 +1224,7 @@
     // --- Debounce the Skip (v0.5.1) ---
     // v0.5.4: Increased debounce to 1000ms to accommodate 'smooth' scroll duration
     if (timeSinceLastSkip < 1000 && !force) {
-      console.log(`[FR-NCF] Skip debounced: only ${timeSinceLastSkip}ms since last skip.`);
+      log(`Skip debounced: only ${timeSinceLastSkip}ms since last skip.`);
       return;
     }
 
@@ -1118,7 +1236,7 @@
       const container = targetMedia.closest('div[role="article"], div[data-testid="reel_container"]');
       const actualId = getReelId(container);
       if (actualId && actualId !== expectedId) {
-        console.warn(`[FR-NCF] skipToNextReel aborted: ID mismatch (${actualId} vs expected ${expectedId}).`);
+        log(`skipToNextReel aborted: ID mismatch (${actualId} vs expected ${expectedId}).`);
         STATS.isSkipping = false;
         return;
       }
@@ -1255,7 +1373,7 @@
     });
 
     const report = `
-=== FACEBOOK REEL FILTER ANALYTICS REPORT ===
+=== FACEBOOK REEL FILTER ANALYTICS REPORT === 
 Generated: ${new Date().toLocaleString()}
 Reels Analyzed: ${STATS.total}
 Total Blocked: ${STATS.blocked}
@@ -1288,7 +1406,7 @@ Efficiency Breakdown:
 
 KEY FINDINGS:
 =============
-Network Interception: ${STATS.blockMethodStats.network > 0 ? '✓ WORKING - GraphQL blocking is functional' : '✗ DEAD CODE? - No network-level blocks detected'}
+Network Interception: ${STATS.blockMethodStats.network > 0 ? '✓ WORKING - GraphQL blocking is functional' : '✗ DEAD CODE? - No network-level blocks detected'} 
 DOM Blocking: ${STATS.blockMethodStats.domCreator + STATS.blockMethodStats.domGenre > 0 ? '• Working but wastes bandwidth (blocks after download)' : '• Not being triggered'}
 
 RECOMMENDATIONS:
@@ -1332,7 +1450,7 @@ Script Version: ✓ Working
     };
 
     const report = `
-=== FACEBOOK REEL FILTER - META PATTERN DISCOVERY REPORT ===
+=== FACEBOOK REEL FILTER - META PATTERN DISCOVERY REPORT === 
 Generated: ${new Date().toLocaleString()}
 Phase: 1 - Metadata Harvest & Pattern Analysis
 
@@ -1388,7 +1506,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       a.click();
       URL.revokeObjectURL(url);
       
-      console.log('[FR-NCF] Analytics report saved. Stats reset for next cycle.');
+      log('Analytics report saved. Stats reset for next cycle.');
       STATS.reelsSinceLastReport = 0;
     }
   };
@@ -1563,11 +1681,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
   // Create/Update the on-screen debug indicator
   const updateUI = () => {
-    const btnStyle = 'background:#222; color:#0f4; border:1px solid #0f4; cursor:pointer; margin:2px; padding:2px 5px; font-size:10px;';
-    const genreBtnBase = SETTINGS.genreDenseMode 
-      ? 'cursor:pointer; margin:0; padding:1px 4px; font-size:14px; border:2px solid; font-weight:bold;'
-      : 'cursor:pointer; margin:2px; padding:2px 4px; font-size:9px; border:2px solid; font-weight:bold;';
-
     // v0.8.4 Fix: Prioritize Registry for CURR display to avoid blindness on blocked reels
     const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
     const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
@@ -1577,47 +1690,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (!ui) {
       ui = document.createElement('div');
       ui.id = 'fr-ncf-overlay';
+      ui.className = 'fr-ncf-hud';
       
-      // Container style
-      Object.assign(ui.style, {
-        position: 'fixed',
-        bottom: '100px',
-        left: '20px',
-        backgroundColor: 'rgba(15, 15, 15, 0.95)',
-        opacity: '0.6',
-        color: '#00ff41',
-        padding: '10px 15px',
-        borderRadius: '6px',
-        fontSize: '11px',
-        zIndex: '2147483647',
-        pointerEvents: 'auto', // Enable interaction for buttons
-        fontFamily: 'monospace',
-        border: '1px solid #00ff41',
-        boxShadow: '0 0 15px rgba(0, 255, 65, 0.3)',
-        maxHeight: 'calc(100vh - 150px)',
-        overflowY: 'auto'
-      });
-
-      // Inject CSS Animations
-      const style = document.createElement('style');
-      style.textContent = `
-        @keyframes fr-ncf-flash-red-blue {
-          0%, 33%, 66%, 100% { 
-            color: #2196F3; border-color: #2196F3; 
-            box-shadow: 0 0 20px rgba(33, 150, 243, 0.9); 
-          }
-          16%, 50%, 83% { 
-            color: #ff4141; border-color: #ff4141; 
-            box-shadow: 0 0 20px rgba(255, 65, 65, 0.9); 
-          }
-        }
-        .fr-ncf-flash-blocked {
-          animation: fr-ncf-flash-red-blue 1.5s ease-in-out forwards !important;
-        }
-      `;
-      document.head.appendChild(style);
-
-      ui.onclick = (e) => {
+      ui.onmousedown = (e) => {
+        if (e.button !== 0) return;
         e.stopPropagation();
         const target = e.target.closest('button');
         if (!target) return;
@@ -1753,35 +1829,18 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         // Remove existing menu if any
         const oldMenu = document.getElementById('fr-ctx-menu');
         if (oldMenu) oldMenu.remove();
-
+        
         const menu = document.createElement('div');
         menu.id = 'fr-ctx-menu';
-        Object.assign(menu.style, {
-          position: 'fixed',
-          top: `${e.clientY}px`,
-          left: `${e.clientX}px`,
-          backgroundColor: '#111',
-          border: '1px solid #00ff41',
-          zIndex: '2147483647',
-          display: 'flex',
-          flexDirection: 'column',
-          padding: '2px',
-          boxShadow: '5px 5px 15px rgba(0,0,0,0.5)'
-        });
-
+        menu.style.top = `${e.clientY}px`;
+        menu.style.left = `${e.clientX}px`;
+        
         const gName = genreTag?.getAttribute('data-name');
 
         const createItem = (text, onClick) => {
           const item = document.createElement('button');
-          item.innerText = text;
-          Object.assign(item.style, {
-            background: 'none', border: 'none', color: '#00ff41',
-            textAlign: 'left', padding: '6px 12px', cursor: 'pointer',
-            fontSize: '11px', fontFamily: 'monospace'
-          });
-          item.onmouseover = () => item.style.background = '#222';
-          item.onmouseout = () => item.style.background = 'none';
-          item.onclick = () => { onClick(); menu.remove(); };
+          item.className = 'fr-ctx-item';
+          item.onmousedown = (e) => { if (e.button === 0) { onClick(); menu.remove(); } };
           return item;
         };
 
@@ -1849,26 +1908,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!manager) {
         manager = document.createElement('div');
         manager.id = 'fr-secondary-hud';
-        Object.assign(manager.style, {
-          position: 'fixed',
-          bottom: '100px',
-          left: (mainRect.right + 20) + 'px',
-          width: '200px',
-          backgroundColor: 'rgba(15, 15, 15, 0.95)',
-          color: '#00ff41',
-          padding: '10px',
-          borderRadius: '6px',
-          fontSize: '11px',
-          zIndex: '2147483646',
-          fontFamily: 'monospace',
-          border: '1px solid #2196F3',
-          boxShadow: '0 0 15px rgba(33, 150, 243, 0.3)',
-          maxHeight: 'calc(100vh - 150px)',
-          overflowY: 'auto'
-        });
         document.body.appendChild(manager);
         
-        manager.onclick = (e) => {
+        manager.onmousedown = (e) => {
+          if (e.button !== 0) return;
           e.stopPropagation();
           const target = e.target.closest('button') || 
                          e.target.closest('#fr-set-hide-counts') ||
@@ -1996,14 +2039,14 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (STATS.managingGenre) {
         const creators = GENRE_DATA[STATS.managingGenre]?.creators || [];
         let listHtml = creators.map(c => `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
-            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${c}</span>
+          <div class="fr-secondary-item">
+            <span>${c}</span>
             <button class="fr-manager-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button>
           </div>
         `).join('');
 
         manager.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #2196F3; padding-bottom:4px;">
+          <div class="fr-secondary-header">
             <strong style="color:#2196F3;">${STATS.managingGenre}</strong>
             <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
           </div>
@@ -2011,54 +2054,54 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         `;
       } else if (STATS.managingMetaTags) {
         const metaTagsHtml = [...META_TEXT_TAGS].map(t => `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; border-bottom:1px solid #222; padding:2px 0;">
-            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-size:9px; color:#fff;">${t}</span>
-            <button class="fr-meta-tag-remove" data-tag="${t}" style="${btnStyle} color:#ff4141; border-color:#411;">DEL</button>
+          <div class="fr-secondary-item">
+            <span style="font-size:9px; color:#fff;">${t}</span>
+            <button class="fr-meta-tag-remove fr-btn-main" data-tag="${t}" style="color:#ff4141; border-color:#411;">DEL</button>
           </div>
         `).join('');
 
         manager.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #ffff00; padding-bottom:4px;">
+          <div class="fr-secondary-header meta">
             <strong style="color:#ffff00;">META TEXT TAGS</strong>
             <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
           </div>
           <div style="max-height: 200px; overflow-y: auto; margin-bottom: 8px;">
             ${metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>'}
           </div>
-          <button id="fr-btn-add-meta-tag" style="${btnStyle} width:100%;">+ Add Meta Tag</button>
+          <button id="fr-btn-add-meta-tag" class="fr-btn-main" style="width:100%;">+ Add Meta Tag</button>
         `;
       } else if (STATS.isOptionsOpen) {
         manager.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #ffff00; padding-bottom:4px;">
+          <div class="fr-secondary-header meta">
             <strong style="color:#ffff00;">OPTIONS</strong>
             <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
           </div>
-          <div style="display:flex; align-items:center; margin-bottom:5px; cursor:pointer;" id="fr-set-hide-counts">
-            <input type="checkbox" ${SETTINGS.hideCounts ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+          <div class="fr-option-row" id="fr-set-hide-counts">
+            <input type="checkbox" ${SETTINGS.hideCounts ? 'checked' : ''}>
             <span>?hide counts</span>
           </div>
-          <div style="display:flex; align-items:center; margin-bottom:5px; cursor:pointer;" id="fr-set-hide-curr">
-            <input type="checkbox" ${SETTINGS.hideCurr ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+          <div class="fr-option-row" id="fr-set-hide-curr">
+            <input type="checkbox" ${SETTINGS.hideCurr ? 'checked' : ''}>
             <span>?hide current</span>
           </div>
-          <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-hide-last">
-            <input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+          <div class="fr-option-row" id="fr-set-hide-last" style="margin-bottom:10px;">
+            <input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''}>
             <span>?hide last</span>
           </div>
-          <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-debug-mode">
-            <input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+          <div class="fr-option-row" id="fr-set-debug-mode">
+            <input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''}>
             <span>🔍 Debug Mode</span>
           </div>
-          <div style="display:flex; align-items:center; margin-bottom:10px; cursor:pointer;" id="fr-set-analytics-enabled">
-            <input type="checkbox" ${SETTINGS.analyticsEnabled ? 'checked' : ''} style="pointer-events:none; margin-right:8px;">
+          <div class="fr-option-row" id="fr-set-analytics-enabled">
+            <input type="checkbox" ${SETTINGS.analyticsEnabled ? 'checked' : ''}>
             <span>📊 Auto-Save Analytics</span>
           </div>
-          <div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;">
-             <button id="fr-btn-new-genre" style="${btnStyle} width:100%;">+ New Genre</button>
-             <button id="fr-btn-export" style="${btnStyle} width:100%;">Export JSON</button>
-             <button id="fr-btn-import" style="${btnStyle} width:100%;">Import JSON</button>
-             <button id="fr-btn-analytics-report" style="${btnStyle} width:100%; background:#166; border-color:#46f;">📊 Analytics</button>
-             <button id="fr-btn-pattern-report" style="${btnStyle} width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button>
+          <div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;" class="fr-btn-column">
+             <button id="fr-btn-new-genre" class="fr-btn-main" style="width:100%;">+ New Genre</button>
+             <button id="fr-btn-export" class="fr-btn-main" style="width:100%;">Export JSON</button>
+             <button id="fr-btn-import" class="fr-btn-main" style="width:100%;">Import JSON</button>
+             <button id="fr-btn-analytics-report" class="fr-btn-main" style="width:100%; background:#166; border-color:#46f;">📊 Analytics</button>
+             <button id="fr-btn-pattern-report" class="fr-btn-main" style="width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button>
           </div>
         `;
       }
@@ -2075,31 +2118,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!consoleHud) {
         consoleHud = document.createElement('div');
         consoleHud.id = 'fr-console-hud';
-        Object.assign(consoleHud.style, {
-          opacity: '0.97',
-          position: 'fixed',
-          top: '3vh',
-          bottom: '3vh',
-          left: (mainRect.right + 20) + 'px',
-          width: '400px',
-          backgroundColor: 'rgba(10, 10, 10, 0.97)',
-          color: '#00ff41',
-          padding: '10px',
-          borderRadius: '6px',
-          fontSize: '10px',
-          zIndex: '2147483645',
-          fontFamily: 'monospace',
-          border: '1px solid #00ff41',
-          boxShadow: '0 0 20px rgba(0, 255, 65, 0.3)',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          wordWrap: 'break-word',
-          whiteSpace: 'pre-wrap'
-        });
         document.body.appendChild(consoleHud);
 
-        consoleHud.onclick = (e) => {
+        consoleHud.onmousedown = (e) => {
+          if (e.button !== 0) return;
           e.stopPropagation();
           const target = e.target.closest('button');
           if (target?.id === 'fr-console-close') {
@@ -2128,9 +2150,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // Initialize structure if not present
       if (!consoleHud.querySelector('#fr-console-scroll')) {
         consoleHud.innerHTML = `
-          <div id="fr-console-header-ui" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:2px solid #00ff41; padding-bottom:4px;"></div>
+          <div id="fr-console-header-ui" class="fr-console-header"></div>
           <div id="fr-console-summary-ui"></div>
-          <div id="fr-console-scroll" style="font-size:9px; flex:1; overflow-y:auto; scroll-behavior:auto; border:1px solid #002200; background:rgba(0,5,0,0.5);"></div>
+          <div id="fr-console-scroll"></div>
         `;
       }
 
@@ -2149,7 +2171,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       // Update Summary
       consoleHud.querySelector('#fr-console-summary-ui').innerHTML = `
-        <div style="color:${wasPinned ? '#00ff41' : '#ff9800'}; margin-bottom:8px; padding:4px; background:#001a00; border-left:2px solid ${wasPinned ? '#00ff41' : '#ff9800'}; font-size:9px;">
+        <div class="fr-console-summary ${wasPinned ? '' : 'paused'}">
           ${wasPinned ? 'Real-time updates active.' : 'Viewing history - Scroll to bottom to resume.'}<br>
           Stream: ${STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length)}/100 | Mode: ${STATS.consoleMode}
         </div>
@@ -2164,15 +2186,15 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         let contentDisplay = '';
         if (STATS.consoleMode === 'text') {
           contentDisplay = STATS.discoveredTextStream.slice(-60).map(text => 
-            `<div style="margin:3px 0; padding:3px; background:#002200; border-left:2px solid #00cc00; padding-left:4px;">${text}</div>`
+            `<div class="fr-log-text-entry">${text}</div>`
           ).join('') || '<div style="color:#666; padding:10px;">Waiting for human descriptions...</div>';
         } else if (STATS.consoleMode === 'reelid') {
           contentDisplay = STATS.reelIdLogs.slice(-60).map(log => 
-            `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px; color:#ff00ff;">${log}</div>`
+            `<div class="fr-log-id-entry">${log}</div>`
           ).join('') || '<div style="color:#666; padding:10px;">Waiting for ReelID transitions...</div>';
         } else {
           contentDisplay = STATS.consoleLogs.slice(-60).map(log => 
-            `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px;">${log}</div>`
+            `<div class="fr-log-debug-entry">${log}</div>`
           ).join('') || '<div style="color:#666; padding:10px;">No debug logs yet...</div>';
         }
 
@@ -2187,14 +2209,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       consoleHud.remove();
     }
 
-    // Dynamic HUD positioning and size based on minimization state
-    Object.assign(ui.style, {
-      bottom: STATS.isMinimized ? '20px' : '100px',
-      width: STATS.isMinimized ? '180px' : 'auto',
-      maxHeight: STATS.isMinimized ? 'none' : 'calc(100vh - 150px)',
-      overflowY: STATS.isMinimized ? 'hidden' : 'auto'
-    });
-
+    // Toggle classes for state-based styling
+    ui.classList.toggle('minimized', STATS.isMinimized);
+    ui.classList.toggle('fr-genre-dense', SETTINGS.genreDenseMode);
+    if (manager) manager.classList.toggle('fr-genre-dense', SETTINGS.genreDenseMode);
+    
     const titleText = `R.Filter ${GM_info.script.version} ✔️`;
 
     // Dynamic Search status for UI
@@ -2229,22 +2248,20 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     else if (SETTINGS.genreSortMode === 2) genreKeys.sort((a, b) => b.localeCompare(a));
 
     const sortLabels = ['OFF', 'A-Z', 'Z-A'];
-    const miniBtnStyle = 'background:#111; color:#0f4; border:1px solid #444; cursor:pointer; padding:0 4px; font-size:10px; line-height:1.2; height:18px;';
-    
     const displayMeta = STATS.lastMetaContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
     const metaHtml = `
-      <div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; display:flex; align-items:center; gap:8px;">
+      <div class="fr-meta-section">
         <strong style="font-size:13px; color:#fff; flex-shrink:0;">Meta:</strong>
-        <button id="fr-btn-manage-prefixes" style="${miniBtnStyle}">Meta Text tags</button>
+        <button id="fr-btn-manage-prefixes" class="fr-btn-mini">Meta Text tags</button>
       </div>
-      <div style="color:#fff; font-size:9px; font-style:italic; line-height:1.2; white-space:pre-wrap; max-width:min(25vw, 350px); overflow-wrap:break-word; margin-top:2px;">
+      <div class="fr-meta-display">
         ${displayMeta}
       </div>
     `;
-    let genreHtml = `<div style="margin-top:2px; display:flex; align-items:center; gap:6px;">
+    let genreHtml = `<div style="margin-top:2px; display:flex; align-items:center; gap:6px;" class="fr-genre-container">
       <strong style="font-size:13px;">GENRES:</strong>
-      <button id="fr-btn-genre-sort" title="Toggle Sort" style="${miniBtnStyle}">${sortLabels[SETTINGS.genreSortMode || 0]}</button>
-      <button id="fr-btn-genre-dense" title="Toggle Density" style="${miniBtnStyle}">${SETTINGS.genreDenseMode ? 'LRG' : 'STD'}</button>
+      <button id="fr-btn-genre-sort" title="Toggle Sort" class="fr-btn-mini">${sortLabels[SETTINGS.genreSortMode || 0]}</button>
+      <button id="fr-btn-genre-dense" title="Toggle Density" class="fr-btn-mini">${SETTINGS.genreDenseMode ? 'LRG' : 'STD'}</button>
     </div>`;
 
     genreKeys.forEach(name => {
@@ -2255,34 +2272,23 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       const isBlocked = g.blocked;
       const count = g.creators ? g.creators.length : 0;
 
-      let color = '#00ff41'; // Default green
-      let glow = '';
-      let border = '2px solid';
+      let tagClasses = ['fr-genre-tag'];
+      if (isManaging) tagClasses.push('managing');
+      if (isMatch) tagClasses.push('match');
+      if (isBlocked) tagClasses.push('blocked');
+      if (isAnimating) tagClasses.push('fr-ncf-flash-blocked');
 
-      if (isManaging) {
-        color = '#ffff00'; // Yellow
-        glow = 'box-shadow: 0 0 10px rgba(255, 255, 0, 0.4);';
-      } else if (isMatch && isBlocked) {
-        color = '#ff4141'; // Red text
-        glow = 'box-shadow: 0 0 15px rgba(33, 150, 243, 0.8);'; // Blue glow
-        border = '2px solid #2196F3'; // Blue border
-      } else if (isMatch) {
-        color = '#2196F3'; // Blue for match
-      } else if (isBlocked) {
-        color = '#ff4141'; // Red for blocked
-      }
+      let toggleClasses = ['fr-genre-toggle'];
+      if (isBlocked) toggleClasses.push('blocked');
+      if (isManaging) toggleClasses.push('managing');
 
-      const rowStyle = SETTINGS.genreDenseMode ? 'display:flex; align-items:center; margin-top:0;' : 'display:flex; align-items:center; margin-top:2px;';
-      const animClass = isAnimating ? 'fr-ncf-flash-blocked' : '';
-      
       genreHtml += `
-        <div style="${rowStyle}">
-          <button class="fr-genre-tag ${animClass}" data-name="${name}" title="Left-click: Tag creator | Right-click: Options" 
-            style="${genreBtnBase} ${isAnimating ? '' : `background:#111; color:${color}; border-color:${color}; ${glow} border:${border};`} flex-grow:1;">
+        <div style="display:flex; align-items:center; margin-top:${SETTINGS.genreDenseMode ? '0' : '2px'};">
+          <button class="${tagClasses.join(' ')}" data-name="${name}" title="Left-click: Tag creator | Right-click: Options" 
+            style="flex-grow:1;">
             + ${name} (${count})
           </button>
-          <button class="fr-genre-toggle" data-name="${name}" 
-            style="${genreBtnBase} ${isManaging ? 'border-color:#ffff00;' : ''} background:${isBlocked ? '#411' : '#111'}; color:${color}; border-color:${color};">
+          <button class="${toggleClasses.join(' ')}" data-name="${name}">
             ${isBlocked ? 'BLOCKED' : 'BLOCK'}
           </button>
         </div>
@@ -2293,11 +2299,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     // v0.5.2: Fixed height log container to prevent HUD jitter
     let logHtml = `
-      <div style="margin-top:8px; border-top:1px solid #333; padding-top:5px; height:85px; overflow:hidden; box-sizing:border-box;">
+      <div class="fr-log-container">
         <div style="color:#aaa; font-weight:bold; margin-bottom:4px; font-size:10px;">ACTIVITY LOG:</div>
         <div id="fr-log-entries" style="display:flex; flex-direction:column; gap:2px;">
           ${STATS.log.map(entry => `
-            <div style="font-size:9px; color:#ffff00; height:12px; line-height:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            <div class="fr-log-entry">
               ${entry}
             </div>
           `).join('')}
@@ -2305,7 +2311,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       </div>`;
     
     const statsDisplay = SETTINGS.hideCounts ? '' : `
-      <div id="fr-stats-container" style="cursor:context-menu; border-bottom:1px solid #222; margin-bottom:4px; padding-bottom:2px;" title="Right-click to reset counters">
+      <div id="fr-stats-container" class="fr-stats-container" title="Right-click to reset counters">
         REQS: ${STATS.requests} | SEEN: ${STATS.total} | BLKD: ${STATS.blocked}
       </div>
     `;
@@ -2323,7 +2329,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       ${statsDisplay}
       <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
       ${diagnosticLine}
-      <button id="fr-btn-block-user" style="${btnStyle}">Block Current</button>
+      <button id="fr-btn-block-user" class="fr-btn-main">Block Current</button>
       ${metaHtml}
       ${genreHtml}
       ${logHtml}
@@ -2403,7 +2409,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
           BANNED_VIDEO_IDS.add(videoId);
           if (!SETTINGS.hideCounts) {
-            STATS.blocked++;
+            STATS.blocked++; 
             saveStats();
           }
           
@@ -2411,7 +2417,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           const reason = isMetaMatch ? 'Meta' : (isInBlockedGenre ? 'Genre' : 'Creator');
           addToLog(creatorName || 'Unknown', reason, 'network');
         }
-        
+         
         console.log(`[FR-NCF] Filtered Reel from: ${creatorName}`);
         return null; // Nullifying the entry prevents the UI from rendering it
       }
@@ -2509,7 +2515,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           
           // If lengths differ, we know we removed something
           if (newBody.length !== text.length) {
-            console.log('[FR-NCF] Successfully filtered content from GraphQL response.');
+            log('Successfully filtered content from GraphQL response.');
             
             // Create a new response with the filtered body
             // We copy headers to maintain original response characteristics
@@ -2522,7 +2528,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             // Define the url property because the constructor doesn't set it
             Object.defineProperty(modifiedResponse, 'url', { value: response.url });
             
-            return modifiedResponse;
+            return modifiedResponse; 
           }
           
           return response;
@@ -2542,7 +2548,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   win.addEventListener('load', initReelStateTracker);
 
   // Startup Audit
-  console.log(`[FR-NCF] Audit: ${BLOCKED_CREATORS.size} creators, ${Object.keys(GENRE_DATA).length} genres. HideStats: ${SETTINGS.hideCounts}`);
+  log(`Audit: ${BLOCKED_CREATORS.size} creators, ${Object.keys(GENRE_DATA).length} genres. HideStats: ${SETTINGS.hideCounts}`);
 
   /**
    * Logic to check the current Reel and skip if necessary
@@ -2564,7 +2570,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // Capture the ID of the reel we are leaving so the HUD can look back at the registry history.
       if (STATS.currentReelId && !['none', 'searching'].includes(STATS.currentReelId)) {
       }
-
+      
       const departingId = STATS.currentReelId; // Capture exactly where we are leaving from
       STATS.previousReelId = departingId;
 
@@ -2606,7 +2612,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // Update global stats for new reels seen
       if (!SETTINGS.hideCounts) {
         STATS.total++;
-        saveStats();
+        saveStats(); 
       }
       
       checkAndSaveAnalyticsReport();
@@ -2614,7 +2620,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       // React Sync: Force follow-up scans to catch delayed DOM updates
       setTimeout(() => { cachedCreator = null; updateUI(); }, 300);
-      setTimeout(() => { cachedCreator = null; updateUI(); }, 800);
+      setTimeout(() => { cachedCreator = null; updateUI(); }, 800); 
     } else if (media && media.src && media.src !== STATS.currentVideoSrc) {
       // Backup Detection: Source change (handles same ID but different content if FB reuses nodes)
       STATS.currentVideoSrc = media.src;
@@ -2625,7 +2631,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
-      updateReelRegistry(reelId, currentCreator);
+      updateReelRegistry(reelId, currentCreator); 
       // Update logs if the name was previously unknown
       logReelState(reelId, currentCreator);
     }
@@ -2676,7 +2682,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         logReelState(reelId, currentCreator, null, 'AUTOSKIP'); // Mark the existing log entry for this reel as autoskipped
         
         if (!SETTINGS.hideCounts) {
-          STATS.blocked++;
+          STATS.blocked++; 
           saveStats();
         }
         if (reelId) SESSION_HANDLED_IDS.add(reelId);
@@ -2699,7 +2705,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     mutationThrottle = true;
 
     checkAndEnforceSkip();
-    debouncedUpdateUI();
+    updateUI();
 
     // Throttle callbacks to max 4 per second
     setTimeout(() => { mutationThrottle = false; }, 250);
@@ -2763,7 +2769,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Run identity sync and skip enforcement every 250ms for high responsiveness
     if (now - lastCheckTime > 250) {
       hookConsole(); 
-      hookFbt();
+      hookFbt(); 
       checkAndEnforceSkip(); // Heartbeat to sync UI/Logic with active card
       lastCheckTime = now;
     }
