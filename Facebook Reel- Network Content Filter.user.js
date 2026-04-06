@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.9.6
+// @version     1.0.0
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -136,7 +136,7 @@
           }
       }
 
-      if (!creatorName || ['Unknown', 'Searching...'].includes(creatorName)) return;
+      const hasValidName = creatorName && !['Unknown', 'Searching...'].includes(creatorName);
 
       // Registry management with size constraints
       if (SESSION_REEL_REGISTRY.has(reelId)) {
@@ -153,14 +153,16 @@
               SESSION_REEL_REGISTRY.delete(oldestKey);
               console.log(`[FR-NCF] Registry: Removed oldest entry for ${oldestKey}`);
           }
+          // v1.0.0: Assign sequential number immediately to preserve navigation history
+          STATS.statNum++;
           SESSION_REEL_REGISTRY.set(reelId, {
               name: creatorName || 'Unknown',
               isBlocked,
               blockReason: blockReason || null,
               timestamp: Date.now(),
-              statNum: null // Assigned when first logged
+              statNum: STATS.statNum
           });
-          console.log(`[FR-NCF] Registry: Added ${reelId}: ${creatorName || 'Unknown'}`);
+          console.log(`[FR-NCF] Registry: Registered #${STATS.statNum} [${reelId}] as ${creatorName || 'Unknown'}`);
       }
   };
 
@@ -171,15 +173,13 @@
       // Ensure registry entry exists before logging (skip if still searching)
       if (reelId !== 'searching' && !SESSION_REEL_REGISTRY.has(reelId)) updateReelRegistry(reelId, creatorName);
       
-      const entry = (reelId !== 'searching') ? SESSION_REEL_REGISTRY.get(reelId) : null;
-      const currentName = creatorName || entry?.name || 'Searching...';
+      const entry = (reelId && reelId !== 'searching') ? SESSION_REEL_REGISTRY.get(reelId) : null;
+      const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-      // v0.9.3: Assign or retrieve persistent session number for this specific Reel
-      if (entry && !entry.statNum) {
-          STATS.statNum++;
-          entry.statNum = STATS.statNum;
-      } else if (direction === '[BACK]') { console.log(`[FR-NCF] Navigation: Scrolled back to #${entry.statNum} (${reelId})`); }
-      const assignedNum = entry?.statNum || '??';
+      const currentName = creatorName || entry?.name || 'Searching...';
+      if (direction === '[BACK]' && entry?.statNum) { console.log(`[FR-NCF] Navigation: Scrolled back to #${entry.statNum} (${reelId})`); }
+      
+      const assignedNum = entry?.statNum || (reelId === 'searching' ? '??' : '!!');
 
       // 2. Prevent Spam: Check the very last log entry
       const lastLog = STATS.reelIdLogs[STATS.reelIdLogs.length - 1];
@@ -201,7 +201,7 @@
               updatedLog = updatedLog.slice(0, insertPos) + addition + updatedLog.slice(insertPos);
               STATS.reelIdLogs[STATS.reelIdLogs.length - 1] = updatedLog;
               
-              // REINSTATED: Clear console feedback for skip events
+              // REINSTATED: Clear console feedback for skip events (v1.0.0 uses IDs view)
               console.log(`[FR-NCF] Skip Event: ${updatedLog}`);
               updateUI();
           }
@@ -213,7 +213,7 @@
           // v0.9.5: Stricter update to prevent stale name pollution in the ReelID console
           if (currentName && !['Unknown', 'Searching...'].includes(currentName) && 
              (lastLog.includes('Unknown') || lastLog.includes('Searching...'))) {
-              STATS.reelIdLogs[STATS.reelIdLogs.length - 1] = `[#${assignedNum}] ID: ${reelId} | [BY] ${currentName}`;
+              STATS.reelIdLogs[STATS.reelIdLogs.length - 1] = `[${timestamp}] [#${assignedNum}] ID: ${reelId} | [BY] ${currentName}`;
               updateUI();
           }
           return;
@@ -236,7 +236,7 @@
           let statusTag = isBlocked ? '[BLOCKED] ' : '';
           if (status === 'AUTOSKIP') statusTag = '[BLOCKED] [AUTOSKIP] ';
           
-          const logEntry = `[#${assignedNum}] ${dirTag}${statusTag}ID: ${reelId} | [BY] ${currentName}`;
+          const logEntry = `[${timestamp}] [#${assignedNum}] ${dirTag}${statusTag}ID: ${reelId} | [BY] ${currentName}`;
 
           if (STATS.reelIdLogs.length > 200) STATS.reelIdLogs.shift();
           STATS.reelIdLogs.push(logEntry);
@@ -943,6 +943,7 @@
     const validDynamicText = Array.from(dynamicText).filter(el => !el.closest('.fr-ncf-placeholder'));
 
     validDynamicText.forEach(el => {
+      const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       // Skip interactive elements
       if (el.querySelector('button, a, input')) return;
       const overlayText = el.textContent?.trim();
@@ -950,7 +951,7 @@
         // v0.9.1: Log Meta matches to discovered stream for visibility
         const matched = getMatchedMetaTag(overlayText);
         if (matched) {
-          const entry = `[MetaMatch] • TAG: ${matched} | TEXT: ${overlayText.substring(0, 80)}`;
+          const entry = `[${timestamp}] [MetaMatch] • TAG: ${matched} | TEXT: ${overlayText.substring(0, 80)}`;
           if (!STATS.discoveredTextStream.includes(entry)) {
             STATS.discoveredTextStream.push(entry);
           }
@@ -1000,6 +1001,7 @@
     const parent = reelNode.parentElement;
     if (parent) {
       const nearby = parent.querySelectorAll('div, span, p');
+      const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       nearby.forEach(el => {
         if (el.contains(reelNode) || el.querySelector('button, a')) return;
         const nearbyText = el.textContent?.trim();
@@ -1007,7 +1009,7 @@
           const isTag = isMetaTagMatch(nearbyText);
           if (addDiscovery('nearby_text', nearbyText, isTag)) {
             // Live Stream to Console HUD
-            const entry = `[nearby] • ${isTag ? 'MATCH' : 'TEXT'}: ${nearbyText.substring(0, 100)}`;
+            const entry = `[${timestamp}] [nearby] • ${isTag ? 'MATCH' : 'TEXT'}: ${nearbyText.substring(0, 100)}`;
             if (!STATS.discoveredTextStream.includes(entry)) {
               STATS.discoveredTextStream.push(entry);
               if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
@@ -1094,8 +1096,9 @@
         const result = original.apply(this, arguments);
         
         // v0.9.3: Redirect fbt discovery to stream instead of polluting active HUD
+        const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         if (typeof result === 'string' && result.length > 5 && isMetaTagMatch(result)) {
-          const entry = `[FBT-Intercept] • TAG MATCH: ${result.substring(0, 100)}`;
+          const entry = `[${timestamp}] [FBT] • TAG MATCH: ${result.substring(0, 100)}`;
           if (!STATS.discoveredTextStream.includes(entry)) {
             STATS.discoveredTextStream.push(entry);
             if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
@@ -1341,7 +1344,8 @@
     consoleLogs: [], // Store console logs for display (last 100)
     discoveredTextStream: [], // Live stream of discovered nearby/descriptive text (new v0.4.2)
     reelIdLogs: [], // NEW v0.6.4: Track ReelID transitions
-    consoleMode: 'logs', // Toggle between 'logs', 'text', and 'reelid' view
+    // v0.6.4: Toggle between 'logs', 'text', and 'reelid' view
+    consoleView: { logs: false, text: false, reelid: true }, 
     // Analytics: Track blocking method effectiveness
     blockMethodStats: {
       network: 0, // GraphQL intercept (best - prevents download)
@@ -1712,7 +1716,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     
     // v0.8.10 Fix: Prevent identity "stutter" or stale data during transitions.
     // Do not trust DOM scraping if the centered reel ID doesn't match the tracked session ID.
-    if (reelId && STATS.currentReelId && reelId !== STATS.currentReelId) return null;
+    // v1.0.0: Allow identity resolution if we are currently in a 'searching' state.
+    if (reelId && STATS.currentReelId && STATS.currentReelId !== 'searching' && reelId !== STATS.currentReelId) return null;
 
     const id = reelId || STATS.currentReelId;
     
@@ -1749,7 +1754,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // to prevent "stuck" genre highlights from the previous reel.
     const entry = STATS.currentReelId ? SESSION_REEL_REGISTRY.get(STATS.currentReelId) : null;
     
-    // v0.9.7: Prioritize activeCreatorName (hydrated during sync) or registry over cached DOM scraping
+    // v0.8.9 Fix: Prioritize activeCreatorName (hydrated during sync) or registry over cached DOM scraping.
+    // v1.0.0: Prioritize activeCreatorName (hydrated during sync) or registry over cached DOM scraping.
+    // Ensure we don't fall back to 'Searching...' strings which break genre highlighting.
     const resolvedName = (STATS.activeCreatorName && STATS.activeCreatorName !== 'Unknown') ? STATS.activeCreatorName : 
                         ((entry?.name && !['Unknown', 'Searching...', 'none'].includes(entry.name)) ? entry.name : getCachedCreator());
                         
@@ -2433,10 +2440,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             STATS.isConsoleOpen = false;
             updateUI();
           } else if (target?.id === 'fr-console-clear') {
-            // v0.6.4: Clear appropriate log based on mode
-            if (STATS.consoleMode === 'text') STATS.discoveredTextStream = [];
-            else if (STATS.consoleMode === 'reelid') STATS.reelIdLogs = [];
-            else STATS.consoleLogs = [];
+            // v1.0.0: Clear all active views
+            if (STATS.consoleView.text) STATS.discoveredTextStream = [];
+            if (STATS.consoleView.reelid) STATS.reelIdLogs = [];
+            if (STATS.consoleView.logs) STATS.consoleLogs = [];
 
             updateUI();
           } else if (target?.id === 'fr-console-debug-toggle') {
@@ -2446,11 +2453,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             }
             saveSettings();
             updateUI();
-          } else if (target?.id === 'fr-console-mode-toggle') {
-            // v0.6.4: Cycle through 3 console modes
-            if (STATS.consoleMode === 'logs') STATS.consoleMode = 'text';
-            else if (STATS.consoleMode === 'text') STATS.consoleMode = 'reelid';
-            else STATS.consoleMode = 'logs';
+          } else if (target?.classList.contains('fr-console-view-btn')) {
+            const mode = target.getAttribute('data-mode');
+            STATS.consoleView[mode] = !STATS.consoleView[mode];
 
             updateUI();
           }
@@ -2469,6 +2474,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       const scrollArea = consoleHud.querySelector('#fr-console-scroll');
       const wasPinned = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 50;
 
+      // Helper for multi-view button styling
+      const getBtnStyle = (active) => `background:${active ? '#0f4' : '#111'}; border:1px solid #00ff41; color:${active ? '#000' : '#0f4'}; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:8px; font-weight:bold; transition:all 0.1s;`;
+      const logsBtn = `<button class="fr-console-view-btn" data-mode="logs" style="${getBtnStyle(STATS.consoleView.logs)}" title="Toggle Debug Logs">LOGS</button>`;
+      const metaBtn = `<button class="fr-console-view-btn" data-mode="text" style="${getBtnStyle(STATS.consoleView.text)}" title="Toggle Metadata Discovery">META</button>`;
+      const idBtn = `<button class="fr-console-view-btn" data-mode="reelid" style="${getBtnStyle(STATS.consoleView.reelid)}" title="Toggle ReelID Transitions">IDs</button>`;
+
       // Update Header with drag handle and opacity slider
       consoleHud.querySelector('#fr-console-header-ui').innerHTML = `
         <div id="fr-console-header-drag" style="cursor:move; flex:1; user-select:none; padding-right:10px;">
@@ -2479,7 +2490,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             <input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''} style="margin-right:4px; pointer-events:none;"> DEBUG 🔍
           </label>
           <input type="range" id="fr-console-opacity-slider" min="20" max="100" value="${SETTINGS.consoleHudOpacity ? parseInt(SETTINGS.consoleHudOpacity * 100) : 97}" style="width:60px; cursor:pointer;">
-          <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button>
+          <div style="display:flex; gap:2px; margin:0 4px;">${logsBtn}${metaBtn}${idBtn}</div>
           <button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; margin-right:4px; font-size:9px;">Clr</button>
           <button id="fr-console-close" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">X</button>
         </div>
@@ -2515,35 +2526,37 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       }
 
       // Update Summary
+      const activeModeLabels = Object.entries(STATS.consoleView).filter(([, v]) => v).map(([k]) => k.toUpperCase());
+      const logLength = (STATS.consoleView.logs ? STATS.consoleLogs.length : 0) + 
+                        (STATS.consoleView.text ? STATS.discoveredTextStream.length : 0) + 
+                        (STATS.consoleView.reelid ? STATS.reelIdLogs.length : 0);
+
       consoleHud.querySelector('#fr-console-summary-ui').innerHTML = `
         <div style="color:${wasPinned ? '#00ff41' : '#ff9800'}; margin-bottom:8px; padding:4px; background:#001a00; border-left:2px solid ${wasPinned ? '#00ff41' : '#ff9800'}; font-size:9px;">
           ${wasPinned ? 'Real-time updates active.' : 'Viewing history - Scroll to bottom to resume.'}<br>
-          Stream: ${STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length)}/100 | Mode: ${STATS.consoleMode}
+          Stream: ${logLength} entries | Active: ${activeModeLabels.join(' + ') || 'NONE'}
         </div>
       `;
 
-      // Update Log Content only if at bottom (to prevent "dancing" while reading)
-      // v0.6.8: Ensure content updates if mode changed or count changed, regardless of "Waiting" state
-      const logLength = STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length);
       const lastCount = parseInt(scrollArea.getAttribute('data-last-count') || '0');
+      const currentModeKey = JSON.stringify(STATS.consoleView);
 
       if (wasPinned || scrollArea.innerHTML.includes('Waiting')) {
-        let contentDisplay = '';
-        if (STATS.consoleMode === 'text') {
-          contentDisplay = STATS.discoveredTextStream.slice(-60).map(text =>
-            `<div style="margin:3px 0; padding:3px; background:#002200; border-left:2px solid #00cc00; padding-left:4px;">${text}</div>`
-          ).join('') || '<div style="color:#666; padding:10px;">Waiting for human descriptions...</div>';
-        } else if (STATS.consoleMode === 'reelid') {
-          contentDisplay = STATS.reelIdLogs.slice(-60).map(log =>
-            `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px; color:#ff00ff;">${log}</div>`
-          ).join('') || '<div style="color:#666; padding:10px;">Waiting for ReelID transitions...</div>';
-        } else {
-          contentDisplay = STATS.consoleLogs.slice(-60).map(log =>
-            `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px;">${log}</div>`
-          ).join('') || '<div style="color:#666; padding:10px;">No debug logs yet...</div>';
-        }
+        let combined = [];
+        if (STATS.consoleView.logs) combined.push(...STATS.consoleLogs.slice(-60).map(l => ({v: l, c: '#0f4'})));
+        if (STATS.consoleView.text) combined.push(...STATS.discoveredTextStream.slice(-60).map(l => ({v: l, c: '#0ff'})));
+        if (STATS.consoleView.reelid) combined.push(...STATS.reelIdLogs.slice(-60).map(l => ({v: l, c: '#f0f'})));
+        
+        // Chronological sort using the [HH:MM:SS] timestamp
+        combined.sort((a, b) => {
+            const ta = a.v.match(/\[(\d{2}:\d{2}:\d{2})\]/)?.[1] || "";
+            const tb = b.v.match(/\[(\d{2}:\d{2}:\d{2})\]/)?.[1] || "";
+            return ta.localeCompare(tb);
+        });
 
-        if (scrollArea.getAttribute('data-last-mode') !== STATS.consoleMode || lastCount !== logLength) {
+        const contentDisplay = combined.map(item => `<div style="margin:2px 0; border-bottom:1px solid #003300; padding-bottom:2px; color:${item.c};">${item.v}</div>`).join('') || '<div style="color:#666; padding:10px;">Waiting for activity...</div>';
+
+        if (scrollArea.getAttribute('data-last-mode') !== currentModeKey || lastCount !== logLength) {
             scrollArea.innerHTML = contentDisplay;
             scrollArea.scrollTop = scrollArea.scrollHeight;
             scrollArea.setAttribute('data-last-mode', STATS.consoleMode);
@@ -2976,39 +2989,23 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     );
     
     if (isReel) {
+      // v1.0.0: Unify metadata extraction to prevent ReferenceErrors
+      const extracted = extractMetadataFromObject(obj);
       const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
       
-      // v0.9.1 Analysis: creator/owner data path priority
       const creatorName = (
-        obj.owner?.name ||
-        obj.name || // v0.9.3: Direct name capture for User types
-        obj.actors?.[0]?.name ||
-        obj.author?.name || obj.video_owner?.name || 
-        obj.owner?.display_name || obj.user?.name || 
-        (obj.__typename === 'User' ? obj.id : null) || // Fallback ID for unidentified users
-        obj.persona?.name || ''
+        extracted.creator || obj.owner?.name || obj.name ||
+        obj.actors?.[0]?.name || obj.author?.name || 
+        obj.owner?.display_name || obj.user?.name || ''
       ).trim();
       
-      // v0.9.1 Analysis: Deep Metadata & Categorization Flags
-      const msgText = obj.message?.text || '';
-
-      // 1. Hashtags & Mentions from entity ranges (highly reliable) - Captured as searchable tags
-      const hashtags = obj.message?.ranges?.map(r => {
-        const e = r.entity;
-        if (!e) return null;
-        const name = e.name || '';
-        const idTag = e.id ? `[EntityID:${e.id}]` : '';
-        return `${name} ${idTag}`.trim();
-      }).filter(Boolean).join(' ') || '';
-      
-      // 2. Virtual Tags from Categorization Flags (Gaming, AI, Live)
-      const tagString = (meta.tags || []).map(t => `#${t}`).join(' ');
+      // v1.0.0 Fix: Resolved ReferenceError (meta -> extracted)
       const aiFlag = obj.ai_generated_detected_info?.was_detected_as_ai_generated ? '[AI-generated]' : '';
       const aiSelfFlag = obj.ai_generated_self_disclosure_renderer ? '[Self-Disclosed AI]' : '';
       const gamingFlag = obj.is_gaming_video ? '[Gaming]' : '';
-      
-      // Combined Metadata String for tag matching
-      const combinedMeta = `${meta.caption || ''} ${tagString} ${aiFlag} ${aiSelfFlag} ${gamingFlag}`.trim();
+      const tagString = (extracted.tags || []).map(t => `#${t}`).join(' ');
+
+      const combinedMeta = `${extracted.caption || obj.message?.text || ''} ${tagString} ${aiFlag} ${aiSelfFlag} ${gamingFlag}`.trim();
 
       // v0.9.1: Auto-log deep metadata to the Console [TEXT] mode for discovery when Debug is ON
       if (SETTINGS.debugMode && videoId) {
@@ -3253,12 +3250,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       
       // v0.9.7: Proactively trigger scans on reel change to identify new creators immediately
       scanSJSPayloads();
-
-      // v0.9.3: Proactive identity cleanup to prevent "metadata bleeding"
-      STATS.lastMetaContext = null;
-      cachedMetaContext = null;
-      cachedMetaContextId = effectiveId;
-      cachedCreator = null; // v0.9.3: Force fresh name lookup on ID change
+      
+      // v1.0.0: Force fresh lookup and clear cache on ID change
+      STATS.lastMetaContext = null; 
+      cachedMetaContext = null; 
+      cachedMetaContextId = effectiveId; 
+      cachedCreator = null;
       
       // v0.8.12: Proactive Container Stamping
       // Stamp the container IMMEDIATELY so it survives any future killVideos calls
@@ -3289,11 +3286,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           currentName = getReelAuthor(activeReel) || 'Searching...';
       }
 
-      if (currentName !== 'Searching...') updateReelRegistry(effectiveId, currentName);
+      // v1.0.0: Register every identity transition immediately, name or no name.
+      updateReelRegistry(effectiveId, currentName);
 
       // 2. LOGGING: Sequence-Based Direction Detection
-      const oldEntry = SESSION_REEL_REGISTRY.get(departingId);
-      const newEntry = SESSION_REEL_REGISTRY.get(effectiveId);
+      const oldEntry = departingId ? SESSION_REEL_REGISTRY.get(departingId) : null;
+      const newEntry = effectiveId ? SESSION_REEL_REGISTRY.get(effectiveId) : null;
       
       let direction = '[NEXT]';
       if (oldEntry?.statNum && newEntry?.statNum) {
@@ -3312,6 +3310,16 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       }
       
       updateUI();
+    } else if (effectiveId !== 'none' && !idChanged) {
+      // v1.0.0: Identity Heartbeat - If name was "Searching..." but is now known, update the log immediately
+      const currentName = STATS.activeCreatorName || getCachedCreator();
+      const lastLog = STATS.reelIdLogs[STATS.reelIdLogs.length - 1];
+      
+      if (lastLog && lastLog.includes(`ID: ${effectiveId}`) && 
+         (lastLog.includes('Searching...') || lastLog.includes('Unknown')) && 
+         currentName && !['Searching...', 'Unknown'].includes(currentName)) {
+          logReelState(effectiveId, currentName); // Call without direction to trigger heartbeat update
+      }
     }
   };
 
