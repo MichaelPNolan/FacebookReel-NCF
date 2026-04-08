@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.3
+// @version     1.1.4
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -638,9 +638,18 @@
    * Shows a clear "REEL BLOCKED" message indicating why content was filtered.
    * isScrollBack parameter indicates if user scrolled back to view this blocked reel.
    */
-  const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false) => {
+  const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false, targetId = null) => {
     if (!container) return;
     
+    // v1.1.3+: One-Shot Identity Guard. 
+    // Verify the container still matches the intended target before destructive cleanup.
+    const currentId = getReelId(container);
+    if (targetId && currentId && currentId !== targetId) return;
+
+    // Immediate stamp to prevent recursive calls during the same execution frame
+    if (container.hasAttribute('data-ncf-blocked')) return;
+    container.setAttribute('data-ncf-blocked', 'true');
+
     // v1.1.2: Identify the specific video player stage specifically before cleaning up
     const video = container.querySelector('video');
     // Use the video's parent as the stage if possible, otherwise fallback to the article
@@ -689,10 +698,6 @@
       container._ncfObserver = observer;
     }
 
-    // v1.1.3: One-Shot Guard. If this container is already marked as blocked, 
-    // do not perform destructive cleanup or re-inject logic.
-    if (container.hasAttribute('data-ncf-blocked')) return;
-    container.setAttribute('data-ncf-blocked', 'true');
 
     const existingPlaceholder = videoStage.querySelector('.fr-ncf-placeholder');
     if (existingPlaceholder) {
@@ -1162,7 +1167,7 @@
         // v1.1.3: Protection against "Progressive Damage"
         // Only call placeholder logic if it's actually missing to prevent re-triggering cleanup
         const hasPlaceholder = activeReel?.querySelector('.fr-ncf-placeholder');
-        if (activeReel && !hasPlaceholder) showBlockedPlaceholder(activeReel, reason, currentCreator, isScrollingUp);
+        if (activeReel && !hasPlaceholder) showBlockedPlaceholder(activeReel, reason, currentCreator, isScrollingUp, reelId);
       }
     }
   };
@@ -1314,6 +1319,7 @@
     skipAttemptCount: 0, // Track consecutive failures to skip same content
     isSkipping: false, // State lock to prevent double-skips
     authorRetryCount: 0, // Track retries for unidentified creators
+    lastLoggedReelId: null, // Track last logged reel to prevent redundant HUD logs
     statNum: 0, // Session reel counter
     lastSkippedVideoSrc: '', // Prevent loop on same media element
     lastSkipTime: 0, // Track when we last attempted a skip
@@ -1341,8 +1347,15 @@
   };
 
   const addToLog = (name, reason, blockMethod = 'unknown') => {
-    // v0.8.4: Explicit blocking messages for HUD activity log
-    const logMsg = `BLOCKED: ${name} (${reason})`;
+    // v1.1.3+: Identity-Locked Deduplication
+    const reelId = STATS.currentReelId;
+    if (STATS.lastLoggedReelId === reelId) return;
+    STATS.lastLoggedReelId = reelId;
+
+    const entry = SESSION_REEL_REGISTRY.get(reelId);
+    const statPrefix = entry?.statNum ? `[#${entry.statNum}] ` : '';
+
+    const logMsg = `${statPrefix}BLOCKED: ${name} (${reason})`;
     STATS.log.unshift(logMsg);
     if (STATS.log.length > 5) STATS.log.pop();
 
@@ -2816,4 +2829,4 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   requestAnimationFrame(performCheck);
 
   console.log('[FR-NCF] Initialized.');
-})();
+})(); 
