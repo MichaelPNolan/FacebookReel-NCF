@@ -1,16 +1,18 @@
 # Project: Facebook Reel - Network Content Filter
 ## Project Status (as of April 8, 2026)
 
-### Current Version: v1.1.3 (Stable Release)
-- One-Shot Blocking & Identity Preservation
+### Current Version: v1.1.3+ (Stable Release)
+- One-Shot Blocking, Identity Preservation & Expanded Registry
 
-### Version 1.1.3 (One-Shot Blocking & Persistence):
+### Version 1.1.3 (One-Shot Blocking & Identity Persistence):
 - **One-Shot Guard**: Implemented `data-ncf-blocked` attribute to prevent redundant destructive cleanup on already-blocked reels.
 - **Identity Preservation**: Stamping containers with `data-ncf-creator` and `data-ncf-reason` before media destruction to maintain registry data during scroll-back.
 - **Log Deduplication**: Added logic to `addToLog` to prevent duplicate activity entries for the same reel.
 - **Registry Priority**: `evaluateSkipGate` now prioritizes the Session Registry over the DOM for creator names, preventing "Searching..." drift.
+- **Expanded Horizon**: Increased `MAX_REGISTRY_SIZE` and Network Data Maps to 500 entries to support longer browsing sessions without identity loss.
+- **Name Resolution**: Refined name resolution logic to prevent "Searching..." or "Unknown" states from overriding previously discovered creator names.
 
-- Placeholder UI injection fix
+### Version 1.1.2 (Placeholder UI Fix):
 
 ### Version 1.1.2 (Placeholder UI Fix):
 - **Surgical Injection**: Updated `showBlockedPlaceholder` to identify and target the specific video stage container instead of the broad article container. This prevents the "REEL BLOCKED" message from appearing in the comments side-panel and ensures it centers correctly over the video player area.
