@@ -1,7 +1,17 @@
 # Project: Facebook Reel - Network Content Filter
-## Project Status (as of April 7, 2026)
+## Project Status (as of April 8, 2026)
 
-### Current Version: v1.1.0
+### Current Version: v1.1.1 (Stable Release)
+- Genre UI restoration and mobility enhancements
+- Persistent Console HUD positioning and sizing
+
+### Version 1.1.1 (Genre UI & Console Mobility):
+- **Genre UI Restoration**: Fixed context menu item labels and visibility. Right-clicking genre buttons now correctly offers Rename, Manage, and Delete options.
+- **Refined Blocking Visuals**: Blocked genre toggle buttons now use a black background with a red border/text, preventing visual clutter while maintaining clear "BLOCKED" status.
+- **Console Mobility**: Implemented dragging (via header) and resizing (via corner handle) for the Console HUD. Layout is persisted in SETTINGS.
+- **Bug Fix**: Moved global mouse listeners to outer scope to prevent redundant attachments during UI updates.
+
+### Version 1.1.0 Lockdown (Stabilization & Critical Fixes):
 - Network-level filtering of Facebook Reels via GraphQL interception
 - Advanced creator filtering with block/allow lists
 - Metadata pattern detection for automated content identification
@@ -11,12 +21,13 @@
 - Performance optimizations including debounced updates and caching
 - Optional analytics and debug modes
 
-### Version 1.1.0 Lockdown:
-- **Code Consolidation**: Removed experimental `generateAnalyticsReport` and `generatePatternReport`.
-- **Network Cleanup**: Excised dead `interceptXHR` logic; script now focuses entirely on Fetch/GraphQL.
-- **Identity Integrity**: Fixed creator name misattribution during fast scrolls by restoring the global ID fallback chain.
-- **UI Refinement**: Removed legacy "Patterns" and "Analytics" buttons; optimized Console HUD header.
-- **React/Like Logic**: Finalized "two-hit" logic for detecting Like states from metadata strings.
+### Version 1.1.0 Lockdown (Stabilization & Critical Fixes):
+- **Genre UI Fixes**: Restored context menu functionality for genre buttons and corrected "BLOCK"/"BLOCKED" button styling to accurately reflect genre blocking status with appropriate red/green colors.
+- **"Liked" State Fix**: Resolved issue where "thumbs up" icon persisted across reels due to incorrect state management. `isLiked` and `isFollowing` flags are now reset at the start of each metadata scan.
+- **"React" Two-Hit Logic**: Implemented `STATS.lastReactSightingId` to ensure the "React" label triggers `isLiked` only after being seen twice for the *same* reel ID, preventing false positives.
+- **Network Metadata Integration**: Network-intercepted metadata is now integrated as a discovery source (`[NETWORK]`) rather than replacing DOM scraping, ensuring comprehensive metadata analysis.
+- **Identity Stabilization**: Confirmed `getReelId` retains its robust global ID fallback chain to prevent "identity blindness" during fast transitions.
+- **UI Refinement**: Console HUD header and MetaSourceOptions context menu remain optimized for clarity and functionality.
 ### Recent Improvements (v0.8.x series):
 - **Configurable Meta Sources (v0.8.17)**: Added options in the console HUD to toggle individual metadata scraping sources. Updated `findReelMetaContext` to respect these toggles for granular debugging of pattern discovery.
 ### Recent Improvements (v0.8.x series):
