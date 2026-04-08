@@ -1,7 +1,7 @@
 # Project: Facebook Reel - Network Content Filter
-## Project Status (as of April 6, 2026)
+## Project Status (as of April 7, 2026)
 
-`### Current Version: v0.8.17
+### Current Version: v1.1.0
 - Network-level filtering of Facebook Reels via GraphQL interception
 - Advanced creator filtering with block/allow lists
 - Metadata pattern detection for automated content identification
@@ -11,6 +11,12 @@
 - Performance optimizations including debounced updates and caching
 - Optional analytics and debug modes
 
+### Version 1.1.0 Lockdown:
+- **Code Consolidation**: Removed experimental `generateAnalyticsReport` and `generatePatternReport`.
+- **Network Cleanup**: Excised dead `interceptXHR` logic; script now focuses entirely on Fetch/GraphQL.
+- **Identity Integrity**: Fixed creator name misattribution during fast scrolls by restoring the global ID fallback chain.
+- **UI Refinement**: Removed legacy "Patterns" and "Analytics" buttons; optimized Console HUD header.
+- **React/Like Logic**: Finalized "two-hit" logic for detecting Like states from metadata strings.
 ### Recent Improvements (v0.8.x series):
 - **Configurable Meta Sources (v0.8.17)**: Added options in the console HUD to toggle individual metadata scraping sources. Updated `findReelMetaContext` to respect these toggles for granular debugging of pattern discovery.
 ### Recent Improvements (v0.8.x series):

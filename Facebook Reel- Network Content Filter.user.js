@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     0.8.17
+// @version     1.1.0
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -886,6 +886,20 @@
               if (alt && alt !== t) STATS.alternateCreator = alt;
             }
           }
+          if (t === "Remove Like" || t === "Change Like reaction") {
+            STATS.isLiked = true;
+            return;
+          }
+
+          // Detect Following state and extract alternate creator name
+          if (lowerT.startsWith("following")) {
+            STATS.isFollowing = true;
+            const alt = t.replace(/^following\s+/i, '').trim();
+            if (alt && alt !== t) STATS.alternateCreator = alt;
+            return;
+          }
+
+          addDiscovery(val === label ? '[S3] aria-label' : '[S3] aria-desc', t, isMetaTagMatch(t));
         });
       });
       });
