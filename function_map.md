@@ -33,7 +33,7 @@
 | `ScrollStateManager.getState` | Returns the current scroll state as a descriptive string for debugging. |
 | `getCachedCreator` | Retrieves the current creator name using an ID-aware cache to minimize DOM scraping. (Calls protected `getCurrentCreatorFromDOM`) |
 | `triggerNextReel` | Simulates user input or button clicks to navigate to the next reel in the feed. |
-| `showBlockedPlaceholder` | Injects the "REEL BLOCKED" UI and aggressively cleans up media elements in a container. |
+| `showBlockedPlaceholder` | Surgical UI injection into the video stage; performs one-shot aggressive media cleanup and stamps containers with identity data. |
 | `findReelMetaContext` | Scrapes descriptive text from various DOM sources for metadata pattern discovery. |
 | `hookConsole` | Redirects script-specific console output to the internal debug console HUD. |
 | `hookFbt` | Intercepts Facebook's internal translation engine to capture metadata before rendering. |

@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.1
+// @version     1.1.3
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -110,7 +110,7 @@
   // Volatile session list of the last 200 reels seen. 
   // Ensures blocked reels retain their identity on scroll-back.
   const SESSION_REEL_REGISTRY = new Map(); // id -> { name, isBlocked, timestamp }
-  const MAX_REGISTRY_SIZE = 100; // Reduced from 200 to prevent memory issues
+  const MAX_REGISTRY_SIZE = 500; // v1.1.4: Expanded to track more reels before purging
 
   // Unified registry management (v0.7.4: Merged updateReelRegistry and registerReel)
   const updateReelRegistry = (reelId, creatorName, isBlocked = false) => {
@@ -134,7 +134,8 @@
       // Registry management with size constraints
       if (SESSION_REEL_REGISTRY.has(reelId)) {
           const entry = SESSION_REEL_REGISTRY.get(reelId);
-          if (creatorName && creatorName !== 'Unknown') {
+          // v1.1.4: Prevent overriding a known name with a "Searching..." placeholder
+          if (creatorName && !['Unknown', 'Searching...', 'none'].includes(creatorName)) {
               entry.name = creatorName;
           }
           if (isBlocked) entry.isBlocked = true; 
@@ -163,7 +164,10 @@
       if (!SESSION_REEL_REGISTRY.has(reelId)) updateReelRegistry(reelId, creatorName);
       
       const entry = SESSION_REEL_REGISTRY.get(reelId);
-      const currentName = creatorName || entry.name || 'Unknown';
+      // v1.1.4: Registry-First Name Resolution. Favor known names over transient searching states.
+      const currentName = (creatorName && !['Searching...', 'Unknown', 'none'].includes(creatorName)) 
+          ? creatorName 
+          : (entry.name || 'Unknown');
 
       // 1. Assign or retrieve persistent session number for this specific Reel
       if (!entry.statNum) {
@@ -637,6 +641,16 @@
   const showBlockedPlaceholder = (container, reason, creator, isScrollBack = false) => {
     if (!container) return;
     
+    // v1.1.2: Identify the specific video player stage specifically before cleaning up
+    const video = container.querySelector('video');
+    // Use the video's parent as the stage if possible, otherwise fallback to the article
+    const videoStage = video ? video.parentElement : container;
+
+    // Ensure the stage is positioned so the absolute placeholder anchors correctly
+    if (win.getComputedStyle(videoStage).position === 'static') {
+      videoStage.style.position = 'relative';
+    }
+
     // CRITICAL: Aggressively kill ALL video/audio content in this container immediately and repeatedly
     const killVideos = (root) => {
       const media = root.querySelectorAll('video, audio');
@@ -654,12 +668,14 @@
 
     killVideos(container);
 
-    // v0.8.4: Persistent Identity Handle
-    // Ensure the container "remembers" its identity even after video elements are removed. 
+    // v1.1.3: Persistent Identity Stamping
+    // We stamp the container with creator and reason BEFORE destruction.
     const id = STATS.currentReelId || container.id;
     if (id && /^\d+$/.test(id)) container.setAttribute('data-ncf-id', id);
+    if (creator) container.setAttribute('data-ncf-creator', creator);
+    if (reason) container.setAttribute('data-ncf-reason', reason);
 
-    // v0.5.13: MutationObserver fail-safe to keep media dead if React re-inserts them
+    // v1.1.3: Improved MutationObserver fail-safe to keep media dead
     if (!container._ncfObserver) {
       const observer = new MutationObserver((mutations) => {
         for (const mutation of mutations) {
@@ -673,8 +689,12 @@
       container._ncfObserver = observer;
     }
 
-    // If placeholder already exists, just update it if this is a scroll-back
-    const existingPlaceholder = container.querySelector('.fr-ncf-placeholder');
+    // v1.1.3: One-Shot Guard. If this container is already marked as blocked, 
+    // do not perform destructive cleanup or re-inject logic.
+    if (container.hasAttribute('data-ncf-blocked')) return;
+    container.setAttribute('data-ncf-blocked', 'true');
+
+    const existingPlaceholder = videoStage.querySelector('.fr-ncf-placeholder');
     if (existingPlaceholder) {
       if (isScrollBack) {
         const scrollBackIndicator = existingPlaceholder.querySelector('.fr-ncf-scrollback-indicator');
@@ -756,7 +776,7 @@
       };
     }
 
-    container.appendChild(placeholder);
+    videoStage.appendChild(placeholder);
   };
 
   // --- Performance Optimization: Metadata Context Cache ---
@@ -1087,9 +1107,17 @@
       return;
     }
     
-    if (!STATS.currentReelId || (STATS.isSkipping && !force)) return;
+    const reelId = STATS.currentReelId;
+    if (!reelId || (STATS.isSkipping && !force)) return;
 
-    const currentCreator = getCachedCreator();
+    let currentCreator = getCachedCreator();
+    
+    // v1.1.3: Registry Priority. If DOM returns "Searching" but registry knows the name, use it.
+    const regEntry = SESSION_REEL_REGISTRY.get(reelId);
+    if ((!currentCreator || currentCreator === 'Searching...') && regEntry?.name && regEntry.name !== 'Unknown') {
+      currentCreator = regEntry.name;
+    }
+
     
     // v0.5.6: Find specific genre name for better logging
     const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
@@ -1100,7 +1128,7 @@
     const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
     
     // Check if we have already auto-skipped this specific reel in the current session
-    const isAlreadyHandled = SESSION_HANDLED_IDS.has(STATS.currentReelId);
+    const isAlreadyHandled = SESSION_HANDLED_IDS.has(reelId);
     const hasNotFired = force || !isAlreadyHandled;
 
     if (shouldBlock) {
@@ -1114,8 +1142,8 @@
       const isSameVideo = activeMedia?.src && (activeMedia.src === STATS.lastSkippedVideoSrc);
 
       if (hasNotFired && !isSameVideo) {
-        log(`evaluateSkipGate: New content block [${reason}] -> ${STATS.currentReelId}`);
-        SESSION_HANDLED_IDS.add(STATS.currentReelId);
+        log(`evaluateSkipGate: New content block [${reason}] -> ${reelId}`);
+        SESSION_HANDLED_IDS.add(reelId);
         
         const blockMethod = isBannedId ? 'network' : 'dom';
         addToLog(currentCreator || STATS.currentReelId, reason, blockMethod);
@@ -1128,12 +1156,13 @@
           saveStats();
         }
 
-        addToRecentSkips(STATS.currentReelId);
+        addToRecentSkips(reelId);
       } else {
         // Already handled or currently being skipped - just ensure visual protection
-        if (activeReel) {
-          showBlockedPlaceholder(activeReel, reason, currentCreator, isScrollingUp);
-        }
+        // v1.1.3: Protection against "Progressive Damage"
+        // Only call placeholder logic if it's actually missing to prevent re-triggering cleanup
+        const hasPlaceholder = activeReel?.querySelector('.fr-ncf-placeholder');
+        if (activeReel && !hasPlaceholder) showBlockedPlaceholder(activeReel, reason, currentCreator, isScrollingUp);
       }
     }
   };
@@ -2036,36 +2065,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           <div id="fr-console-scroll"></div>
           <div id="fr-console-resize-handle" class="fr-console-resize-handle"></div>
         `;
-
-
-  // Global HUD Drag/Resize Listeners
-  document.addEventListener('mousemove', (e) => {
-    const consoleHud = document.getElementById('fr-console-hud');
-    if (isDraggingConsole && consoleHud) {
-      consoleHud.style.left = (initialLeftConsole + e.clientX - dragStartXConsole) + 'px';
-      consoleHud.style.top = (initialTopConsole + e.clientY - dragStartYConsole) + 'px';
-    } else if (isResizingConsole && consoleHud) {
-      consoleHud.style.width = (resizeStartWidthConsole + e.clientX - resizeStartXConsole) + 'px';
-      consoleHud.style.height = (resizeStartHeightConsole + e.clientY - resizeStartYConsole) + 'px';
-    }
-  });
-
-  document.addEventListener('mouseup', () => {
-    const consoleHud = document.getElementById('fr-console-hud');
-    if (isDraggingConsole && consoleHud) {
-      isDraggingConsole = false;
-      SETTINGS.consoleHudLeft = consoleHud.style.left;
-      SETTINGS.consoleHudTop = consoleHud.style.top;
-      saveSettings();
-    }
-    if (isResizingConsole && consoleHud) {
-      isResizingConsole = false;
-      SETTINGS.consoleHudWidth = consoleHud.style.width;
-      SETTINGS.consoleHudHeight = consoleHud.style.height;
-      saveSettings();
-    }
-  });
-
       }
 
       // Add contextmenu listener for MetaSourceOptions label
@@ -2391,8 +2390,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         if (combinedMeta) METADATA_MAP.set(videoId, combinedMeta);
         
         // Maintain map sizes to prevent memory bloat
-        if (CREATOR_DATA_MAP.size > 200) CREATOR_DATA_MAP.delete(CREATOR_DATA_MAP.keys().next().value);
-        if (METADATA_MAP.size > 200) METADATA_MAP.delete(METADATA_MAP.keys().next().value);
+        if (CREATOR_DATA_MAP.size > 500) CREATOR_DATA_MAP.delete(CREATOR_DATA_MAP.keys().next().value);
+        if (METADATA_MAP.size > 500) METADATA_MAP.delete(METADATA_MAP.keys().next().value);
       }
 
       if (ALLOWED_CREATORS.has(creatorName)) return obj;
@@ -2756,6 +2755,35 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
   };
   attachObservers();
+
+  // v1.1.1+: Global HUD Drag/Resize Listeners
+  // Moved to global scope to prevent multiple attachments during updateUI calls
+  document.addEventListener('mousemove', (e) => {
+    const consoleHud = document.getElementById('fr-console-hud');
+    if (isDraggingConsole && consoleHud) {
+      consoleHud.style.left = (initialLeftConsole + e.clientX - dragStartXConsole) + 'px';
+      consoleHud.style.top = (initialTopConsole + e.clientY - dragStartYConsole) + 'px';
+    } else if (isResizingConsole && consoleHud) {
+      consoleHud.style.width = (resizeStartWidthConsole + e.clientX - resizeStartXConsole) + 'px';
+      consoleHud.style.height = (resizeStartHeightConsole + e.clientY - resizeStartYConsole) + 'px';
+    }
+  });
+
+  document.addEventListener('mouseup', () => {
+    const consoleHud = document.getElementById('fr-console-hud');
+    if (isDraggingConsole && consoleHud) {
+      isDraggingConsole = false;
+      SETTINGS.consoleHudLeft = consoleHud.style.left;
+      SETTINGS.consoleHudTop = consoleHud.style.top;
+      saveSettings();
+    }
+    if (isResizingConsole && consoleHud) {
+      isResizingConsole = false;
+      SETTINGS.consoleHudWidth = consoleHud.style.width;
+      SETTINGS.consoleHudHeight = consoleHud.style.height;
+      saveSettings();
+    }
+  });
 
   // --- Performance Optimization: Use RequestAnimationFrame instead of setInterval ---
   let lastCheckTime = 0;
