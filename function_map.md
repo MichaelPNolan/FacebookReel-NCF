@@ -6,7 +6,6 @@
 | `AnimationSequencer.queueSkipAction` | Delays navigation actions until UI animations (like button flashes) are complete. |
 | `AnimationSequencer.animationComplete` | Resolves the animation lock and executes any pending skip actions. |
 | `AnimationSequencer.startAnimation` | Initiates an animation lock state with an automatic safety timeout. |
-| `flashGenreButton` | Triggers a visual flash animation on a genre button to indicate an assignment or block. |
 | `getCurrentCreatorFromDOM` | High-level wrapper that finds the current creator via DOM scraping, registry, or network maps. |
 | `getFBReelId` | Extracts a reel ID from global state, URL patterns, or page metadata. |
 | `getReelId` | Extracts a unique ID from a specific DOM node using multiple attribute fallbacks. |
@@ -27,7 +26,6 @@
 | `saveFilters` | Saves creator blocklists, metadata tags, and genre data to persistent storage. |
 | `saveStats` | Performs a debounced save of session statistics to persistent storage. |
 | `saveSettings` | Performs a debounced save of user configuration to persistent storage. |
-| `flashBlockedPlaceholder` | Executes a pulse animation on a blocked card to draw the user's attention. |
 | `ScrollStateManager.setState` | Updates the global scroll direction state with an automatic reset timer. |
 | `ScrollStateManager.canEvaluateSkip` | Prevents skip logic from firing while the user is actively scrolling. |
 | `ScrollStateManager.getState` | Returns the current scroll state as a descriptive string for debugging. |

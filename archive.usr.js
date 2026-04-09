@@ -108,3 +108,44 @@
         align-items: center;
     }
   `;
+
+
+
+   /**
+   * Flashes a blocked placeholder to draw user attention when they scroll back to a blocked reel.
+   * Creates a visual pulse effect on the shield icon and blocked message.
+   * Delays scroll resume to give user time to read the message.
+   */
+  const flashBlockedPlaceholder = (placeholder) => {
+    if (!placeholder) return;
+    
+    const shieldIcon = placeholder.querySelector('div[style*="font-size: 64px"]');
+    const blockedText = placeholder.querySelector('div:nth-child(2)');
+    
+    if (!shieldIcon || !blockedText) return;
+    
+    const originalShieldFilter = shieldIcon.style.filter;
+    const originalBlockedColor = blockedText.style.color;
+    
+    let flashCount = 0;
+    const flashInterval = setInterval(() => {
+      if (flashCount >= 4) {
+        clearInterval(flashInterval);
+        shieldIcon.style.filter = originalShieldFilter;
+        blockedText.style.color = originalBlockedColor;
+        return;
+      }
+      
+      if (flashCount % 2 === 0) {
+        // Flash on
+        shieldIcon.style.filter = 'drop-shadow(0 0 20px rgba(255, 65, 65, 0.8))';
+        blockedText.style.color = '#ff6565';
+      } else {
+        // Flash off
+        shieldIcon.style.filter = originalShieldFilter;
+        blockedText.style.color = originalBlockedColor;
+      }
+      
+      flashCount++;
+    }, 250);
+  }; 

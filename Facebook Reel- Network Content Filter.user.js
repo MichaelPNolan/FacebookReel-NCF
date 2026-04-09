@@ -416,95 +416,32 @@
     setTimeout(cleanup, 1500);
   };
 
-  /**
-   * Flashes a blocked placeholder to draw user attention when they scroll back to a blocked reel.
-   * Creates a visual pulse effect on the shield icon and blocked message.
-   * Delays scroll resume to give user time to read the message.
-   */
-  const flashBlockedPlaceholder = (placeholder) => {
-    if (!placeholder) return;
-    
-    const shieldIcon = placeholder.querySelector('div[style*="font-size: 64px"]');
-    const blockedText = placeholder.querySelector('div:nth-child(2)');
-    
-    if (!shieldIcon || !blockedText) return;
-    
-    const originalShieldFilter = shieldIcon.style.filter;
-    const originalBlockedColor = blockedText.style.color;
-    
-    let flashCount = 0;
-    const flashInterval = setInterval(() => {
-      if (flashCount >= 4) {
-        clearInterval(flashInterval);
-        shieldIcon.style.filter = originalShieldFilter;
-        blockedText.style.color = originalBlockedColor;
-        return;
-      }
-      
-      if (flashCount % 2 === 0) {
-        // Flash on
-        shieldIcon.style.filter = 'drop-shadow(0 0 20px rgba(255, 65, 65, 0.8))';
-        blockedText.style.color = '#ff6565';
-      } else {
-        // Flash off
-        shieldIcon.style.filter = originalShieldFilter;
-        blockedText.style.color = originalBlockedColor;
-      }
-      
-      flashCount++;
-    }, 250);
-  };
 
   // --- AnimationSequencer Module ---
   // Prevents animation interruption by queuing skip actions until animations complete
-  const AnimationSequencer = (() => {
-    let animationInProgress = false;
-    let queuedSkipAction = null;
-    let animationTimeout = null;
+ const AnimationSequencer = (() => {
+  let isAnim, action, timer; // Implicitly undefined, which evaluates as falsy
+
+  return {
+    queueSkipAction: fn => {
+      action = fn;
+      isAnim ? log('Anim: Queued') : (log('Anim: Instant'), action(), action = null);
+    },
     
-    return {
-      /**
-       * Queues a skip action to occur after animation completes.
-       */
-      queueSkipAction(action) {
-        queuedSkipAction = action;
-        
-        if (animationInProgress) { 
-          log('AnimationSequencer: Skip action queued (animation in progress)');
-        } else {
-          log('AnimationSequencer: Executing skip action immediately');
-          action();
-        }
-      },
-       
-      /**
-       * Marks animation as complete, allowing queued actions to proceed.
-       */
-      animationComplete() {
-        animationInProgress = false;
-        clearTimeout(animationTimeout);
-        if (queuedSkipAction) {
-          log('AnimationSequencer: Animation complete, executing queued action');
-          queuedSkipAction();
-          queuedSkipAction = null;
-        }
-      },
-      
-      /**
-       * Marks animation as in-flight with automatic timeout (1600ms).
-       * Ensures animation state doesn't get stuck if UI doesn't call animationComplete().
-       */
-      startAnimation() {
-        animationInProgress = true;
-        clearTimeout(animationTimeout);
-        animationTimeout = setTimeout(() => {
-          log('AnimationSequencer: Auto-timeout (animation took too long)');
-          this.animationComplete();
-        }, 1600);
-        log('AnimationSequencer: Animation started');
-      }
-    };
-  })();
+    animationComplete() {
+      isAnim = false;
+      clearTimeout(timer);
+      if (action) { log('Anim: Done'); action(); action = null; }
+    },
+    
+    startAnimation() {
+      isAnim = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => (log('Anim: Timeout'), this.animationComplete()), 1600);
+      log('Anim: Started');
+    }
+  };
+})();
 
   // --- ScrollStateManager Module ---
   // Prevents race conditions by gating evaluations during scroll-back states
