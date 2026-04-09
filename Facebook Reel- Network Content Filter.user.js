@@ -1459,7 +1459,32 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   };
 
   // Create/Update the on-screen debug indicator
-  const updateUI = () => {
+  // UI dirty flags for selective rendering (future use). Defaults to full render.
+  STATS.uiDirty = STATS.uiDirty || { main: false, manager: false, console: false };
+
+  const setUIDirty = (section) => {
+    if (!STATS.uiDirty) STATS.uiDirty = { main: false, manager: false, console: false };
+    if (section && STATS.uiDirty.hasOwnProperty(section)) STATS.uiDirty[section] = true;
+  };
+
+  const clearUIDirty = (section) => {
+    if (!STATS.uiDirty) return;
+    if (!section) STATS.uiDirty = { main: false, manager: false, console: false };
+    else if (STATS.uiDirty.hasOwnProperty(section)) STATS.uiDirty[section] = false;
+  };
+
+  // Orchestrator: call full render when forced or when no selective flags are set.
+  const updateUI = (force = false) => {
+    const anyDirty = STATS.uiDirty && Object.values(STATS.uiDirty).some(v => v === true);
+    if (!anyDirty || force) {
+      // Default: full render
+      return renderAllUI();
+    }
+    // Selective rendering not yet wired: fallback to full render
+    return renderAllUI();
+  };
+
+  const renderAllUI = () => {
     // v0.8.4 Fix: Prioritize Registry for CURR display to avoid blindness on blocked reels
     const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
     const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
@@ -1480,18 +1505,18 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         if (target.id === 'fr-btn-menu-toggle') {
           STATS.isOptionsOpen = !STATS.isOptionsOpen;
           if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isConsoleOpen = false; }
-          updateUI();
+          updateUI(true);
         } else if (target.id === 'fr-btn-manage-prefixes') {
           STATS.managingMetaTags = !STATS.managingMetaTags;
           if (STATS.managingMetaTags) { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; }
-          updateUI();
+          updateUI(true);
         } else if (target.id === 'fr-btn-minimize') {
           STATS.isMinimized = !STATS.isMinimized;
-          updateUI();
+          updateUI(true);
         } else if (target.id === 'fr-btn-console') {
           STATS.isConsoleOpen = !STATS.isConsoleOpen;
           if (STATS.isConsoleOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isOptionsOpen = false; }
-          updateUI();
+          updateUI(true);
         } else if (target.id === 'fr-btn-block-user') {
           const currentCreator = getCurrentCreatorFromDOM();
           if (currentCreator && confirm(`Block creator: "${currentCreator}"?`)) {
@@ -1507,7 +1532,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             STATS.isSkipping = false;
             lastSkippedId = null;
             cachedCreator = null;
-            updateUI();
+            updateUI(true);
             
             // Find the active video to pass to the skip function
             const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video')).find(v => {
@@ -1524,11 +1549,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         } else if (target.id === 'fr-btn-genre-sort') {
           SETTINGS.genreSortMode = ((SETTINGS.genreSortMode || 0) + 1) % 3;
           saveSettings();
-          updateUI();
+          updateUI(true);
         } else if (target.id === 'fr-btn-genre-dense') {
           SETTINGS.genreDenseMode = !SETTINGS.genreDenseMode;
           saveSettings();
-          updateUI();
+          updateUI(true);
         } else if (target.classList.contains('fr-genre-tag')) {
           console.log('[FR-NCF] Genre tag clicked:', target.getAttribute('data-name'));
           const currentCreator = getCurrentCreatorFromDOM();
@@ -1585,7 +1610,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             // Don't update UI immediately if we're about to skip - let the skip complete first
             // This prevents visual interruptions to the flash effect
             if (!GENRE_DATA[gName]?.blocked) {
-              updateUI();
+              updateUI(true);
             }
           } else if (!currentCreator) {
             flashError('No creator detected!');
@@ -1638,7 +1663,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                 GENRE_DATA[newName] = GENRE_DATA[gName];
                 delete GENRE_DATA[gName];
                 saveFilters();
-                updateUI();
+                updateUI(true);
               }
             }
           }));
@@ -1647,7 +1672,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             STATS.managingGenre = gName;
             STATS.isOptionsOpen = false;
             STATS.isConsoleOpen = false;
-            updateUI();
+            updateUI(true);
           }));
 
           menu.appendChild(createItem('Delete Genre', () => {
@@ -1663,7 +1688,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           menu.appendChild(createItem('Reset All Stats', () => {
             STATS.requests = 0; STATS.total = 0; STATS.blocked = 0;
             saveStats();
-            updateUI();
+            updateUI(true);
           }));
         }
 
@@ -1700,13 +1725,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
           if (target.id === 'fr-manager-close') {
             STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingMetaTags = false;
-            updateUI();
+            updateUI(true);
           } else if (target.classList.contains('fr-manager-remove')) {
             const nameToRemove = target.getAttribute('data-name');
             GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
             cachedCreator = null;
             saveFilters();
-            updateUI();
+            updateUI(true);
           } else if (target.classList.contains('fr-meta-tag-remove')) {
             const tag = target.getAttribute('data-tag');
             META_TEXT_TAGS.delete(tag);
@@ -1788,7 +1813,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             saveSettings();
             flashError(`Debug mode: ${SETTINGS.debugMode ? 'ON' : 'OFF'}`);
           } // Removed the redundant closing brace here
-          updateUI();
+          updateUI(true);
         };
       }
 
@@ -1883,17 +1908,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             e.stopPropagation();
             if (target.id === 'fr-console-close') {
               STATS.isConsoleOpen = false;
-              updateUI();
+              updateUI(true);
             } else if (target.id === 'fr-console-clear') {
               if (STATS.consoleMode === 'text') STATS.discoveredTextStream = [];
               else if (STATS.consoleMode === 'reelid') STATS.reelIdLogs = [];
               else STATS.consoleLogs = [];
-              updateUI();
+              updateUI(true);
             } else if (target.id === 'fr-console-mode-toggle') {
               if (STATS.consoleMode === 'logs') STATS.consoleMode = 'text';
               else if (STATS.consoleMode === 'text') STATS.consoleMode = 'reelid';
               else STATS.consoleMode = 'logs';
-              updateUI();
+              updateUI(true);
             }
           } else if (e.target.closest('#fr-console-header-ui')) {
             isDraggingConsole = true;
@@ -1997,7 +2022,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
               SETTINGS[settingKey] = !SETTINGS[settingKey];
               saveSettings();
               flashError(`Meta Source ${sourceNum}: ${SETTINGS[settingKey] ? 'Enabled' : 'Disabled'}`);
-              updateUI(); // Refresh UI to reflect changes (e.g., if debug mode is on)
+              updateUI(true); // Refresh UI to reflect changes (e.g., if debug mode is on)
               menu.remove(); // Close menu after selection
             };
           });
@@ -2453,6 +2478,23 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   // Startup Audit
   log(`Audit: ${BLOCKED_CREATORS.size} creators, ${Object.keys(GENRE_DATA).length} genres. HideStats: ${SETTINGS.hideCounts}`);
 
+  // Small helpers to keep `checkAndEnforceSkip` concise but behavior-preserving
+  const getEffectiveId = (activeReel) => {
+    const reelId = getReelId(activeReel);
+    const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
+    const physicalId = (reelId && reelId !== 'searching') ? reelId : null;
+    return physicalId || (urlId || (activeReel ? 'searching' : 'none'));
+  };
+
+  const calcBlockInfo = (reelId, currentCreator) => {
+    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)) : null;
+    const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
+    const isBannedId = reelId && BANNED_VIDEO_IDS.has(reelId);
+    const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
+    const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
+    return { matchedGenre, isBlockedDirectly, isBannedId, shouldBlock, reason };
+  };
+
   /**
    * Logic to check the current Reel and skip if necessary
    */
@@ -2462,11 +2504,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const media = activeReel?.querySelector('video, audio');
 
     // --- 0.7.8 Simplified Identity Tracking ---
-    const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
-    const physicalId = (reelId && reelId !== 'searching') ? reelId : null;
-    
-    // v0.8.4 FIX: Prioritize physical presence (reelId) then URL to solve identity blindness
-    const effectiveId = physicalId || (urlId || (activeReel ? 'searching' : 'none'));
+    const effectiveId = getEffectiveId(activeReel);
 
     if (activeReel && effectiveId !== 'none' && effectiveId !== STATS.currentReelId) {
       // --- 0.7.9 Identity Handoff ---
@@ -2481,10 +2519,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       STATS.currentReelId = effectiveId;
       
       // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
-      const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
-      let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown') 
-          ? registryEntry.name 
-          : (CREATOR_DATA_MAP.get(effectiveId) || (urlId ? CREATOR_DATA_MAP.get(urlId) : null) || 'Searching...');
+        const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
+        let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown')
+          ? registryEntry.name
+          : (CREATOR_DATA_MAP.get(effectiveId) || 'Searching...');
       
       // Only trust the DOM for the name if the physical card ID matches our effective identity
       if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId) {
@@ -2551,20 +2589,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     if (win.location.href.includes('reel') && currentCreator) {
-      const matchedGenre = Object.keys(GENRE_DATA).find(gName => 
-        GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
-      );
-      const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
-      const isBannedId = BANNED_VIDEO_IDS.has(reelId);
-      const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
-      
+      const { matchedGenre, isBlockedDirectly, isBannedId, shouldBlock, reason } = calcBlockInfo(reelId, currentCreator);
       if (!shouldBlock) return;
 
       // Update registry with block status
       if (reelId) updateReelRegistry(reelId, currentCreator, true);
-
-      // --- PHASE 1: BLOCKING ENFORCEMENT ---
-      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
       
       if (isScrollingUp) {
         if (activeReel) {
