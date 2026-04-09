@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.4
+// @version     1.1.5
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -801,6 +801,12 @@
     if (!reelNode) return null;
     const nodeId = reelNode.id || reelNode.dataset.videoid || reelNode.getAttribute('data-video-id') || null;
     
+    // SPEC SECTION 3: State Transition Logic (Cleanup Identity Bleed)
+    // Reset flags at the start of a fresh scan
+    STATS.isVerified = false;
+    STATS.isFollowing = false;
+    STATS.alternateCreator = null;
+
     // Return cached result for same node
     if (nodeId && nodeId === cachedMetaContextId) {
       return { metaSummary: cachedMetaContext }; 
@@ -822,8 +828,25 @@
      * Deduplicates nested tags by checking against seenTexts.
      */
     const addDiscovery = (source, text, isTagMatch, reelIdForLog) => {
-      if (!text || text.length < 3) return false;
-      const cleanedText = text.replace(/\s+/g, ' ').trim();
+      if (!text) return false;
+      let cleanedText = text.replace(/\s+/g, ' ').trim();
+
+      // SPEC SECTION 1: Surgical Metadata Cleaning
+      const verifiedRegex = /verified account/i;
+      if (verifiedRegex.test(cleanedText)) {
+        STATS.isVerified = true;
+        cleanedText = cleanedText.replace(verifiedRegex, '').trim();
+      }
+
+      const followingRegex = /^following\b/i; // Anchored to start to catch "Following Username"
+      if (followingRegex.test(cleanedText)) {
+        STATS.isFollowing = true;
+        const alt = cleanedText.replace(followingRegex, '').trim();
+        if (alt && alt !== cleanedText) STATS.alternateCreator = alt;
+        cleanedText = alt;
+      }
+
+      if (cleanedText.length < 3) return false;
       const lowerText = cleanedText.toLowerCase();
 
       
@@ -863,37 +886,16 @@
         [label, desc].forEach(val => {
           if (!val) return;
           const t = val.trim();
-          const lowerT = t.toLowerCase();
 
           // Filter out UI noise as requested
           if (["Shared with Public", "Previous items", "Next items", "Change Position", "Menu", "Change volume"].some(p => t.includes(p))) return;
 
-          const isNewDiscovery = addDiscovery(val === label ? '[S1] aria-label' : '[S1] aria-desc', t, isMetaTagMatch(t), nodeId);
-          
-          if (isNewDiscovery) {
-            if (t === "React") STATS.isLiked = true;
-            if (t === "Verified account") STATS.isVerified = true;
-            
-            if (lowerT.startsWith("following")) {
-              STATS.isFollowing = true;
-              const alt = t.replace(/^following\s+/i, '').trim();
-              if (alt && alt !== t) STATS.alternateCreator = alt;
-            }
-          }
-          if (t === "Remove Like" || t === "Change Like reaction") {
+          if (t === "Remove Like" || t === "Change Like reaction" || t === "React") {
             STATS.isLiked = true;
             return;
           }
 
-          // Detect Following state and extract alternate creator name
-          if (lowerT.startsWith("following")) {
-            STATS.isFollowing = true;
-            const alt = t.replace(/^following\s+/i, '').trim();
-            if (alt && alt !== t) STATS.alternateCreator = alt;
-            return;
-          }
-
-          addDiscovery(val === label ? '[S1] aria-label' : '[S1] aria-desc', t, isMetaTagMatch(t));
+          addDiscovery(val === label ? '[S1] aria-label' : '[S1] aria-desc', t, isMetaTagMatch(t), nodeId);
         });
       });
       });
@@ -904,7 +906,6 @@
     const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
     extras.forEach(el => { // TODO: Add data-ncf-scanned to these elements
       const text = (el.getAttribute('alt') || el.textContent)?.trim();
-      if (text === "Verified account") STATS.isVerified = true;
       if (text) addDiscovery(`[S2] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text));
     });
     }
@@ -2186,7 +2187,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const statusIcons = (STATS.isLiked ? ' 👍' : '') + 
                         (STATS.isVerified ? ' <span style="color:#2196F3; font-weight:bold;">[Verified]</span>' : '') + 
                         (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
-    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>`;
+
+    // SPEC SECTION 2: HUD Identity Layout & Symbols
+    let displayCreator = currentCreator || searchingHtml;
+    if (STATS.isVerified) {
+      displayCreator += ` <span style="color:#2196F3; font-weight:bold; cursor:help;" title="Verified">✓</span>`;
+    }
+    if (STATS.isFollowing) {
+      displayCreator += ` <span style="color:#0f4; font-weight:bold; cursor:help;" title="Following">~</span>`;
+    }
+
+    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${displayCreator}</span>`;
     
     // v0.7.9: Robust LAST display - Look up the previous reel in the registry and wait for a valid name.
     const prevEntry = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
@@ -2194,8 +2205,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                         ? prevEntry.name : (STATS.lastBlockedCreator || 'None');
 
     const lastPart = SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${lastDisplay}</span>`;
-    const separator = (currPart && lastPart) ? ' | ' : '';
-    const diagnosticLine = (currPart || lastPart) ? (currPart + separator + lastPart + '<br>') : '';
+
+    let diagnosticLine = '';
+    if (currPart) diagnosticLine += currPart + '<br>';
+    if (lastPart) diagnosticLine += lastPart + '<br>';
 
     if (STATS.isMinimized) {
       const minStats = [];
