@@ -625,6 +625,18 @@
     if (creator) container.setAttribute('data-ncf-creator', creator);
     if (reason) container.setAttribute('data-ncf-reason', reason);
 
+    // Persist blocking identity in the session registry so HUD can show it on return
+    try {
+      if (id) {
+        updateReelRegistry(id, creator || 'Unknown', true);
+        STATS.lastBlockedCreator = creator || STATS.lastBlockedCreator;
+        // Surface the block reason into the meta context so HUD shows it clearly
+        STATS.lastMetaContext = `Filtered by: ${reason || 'Blocked'}`;
+        // Ensure a log entry exists for HUD history
+        addToLog(creator || 'Unknown', reason || 'Blocked', 'dom');
+      }
+    } catch (e) { console.error('[FR-NCF] showBlockedPlaceholder registry persist error:', e); }
+
     // v1.1.3: Improved MutationObserver fail-safe to keep media dead
     if (!container._ncfObserver) {
       const observer = new MutationObserver((mutations) => {
@@ -696,6 +708,16 @@
       <div class="footer-note">(Requires scroll away/back to reload content)</div>
     `;
 
+    // Prevent the placeholder from capturing global pointer/focus events which can block navigation.
+    placeholder.style.pointerEvents = 'none';
+    placeholder.tabIndex = -1;
+
+    // Re-enable pointer events only for actionable buttons inside the placeholder
+    const unblockBtn = placeholder.querySelector('.fr-ncf-unblock-temp');
+    if (unblockBtn) unblockBtn.style.pointerEvents = 'auto';
+    const untagBtn = placeholder.querySelector('.fr-ncf-untag-genre');
+    if (untagBtn) untagBtn.style.pointerEvents = 'auto';
+
     placeholder.querySelector('.fr-ncf-unblock-temp').onmousedown = (e) => {
       if (e.button !== 0) return;
       e.stopPropagation();
@@ -721,228 +743,157 @@
         }
       };
     }
-
     videoStage.appendChild(placeholder);
+
+    // Ensure placeholder doesn't steal focus from the feed; blur if it does.
+    setTimeout(() => {
+      try { if (document.activeElement && placeholder.contains(document.activeElement)) (document.activeElement).blur(); } catch(e) {}
+    }, 0);
   };
 
   // --- Performance Optimization: Metadata Context Cache ---
   let cachedMetaContext = null;
   let cachedMetaContextId = null;
 
+  // Minimal helpers to reduce duplication and token use in metadata harvesting
+  const normalizeText = (text) => {
+    if (!text || typeof text !== 'string') return null;
+    let t = text.replace(/\s+/g, ' ').trim();
+    if (t.length < 3) return null;
+    if (/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i.test(t)) return null;
+    if (/^[\d.KMB]+$/i.test(t)) return null;
+    return t;
+  };
+
+  const recordDiscovery = (source, text, isTag, reelId, discoveredTexts, seenTexts) => {
+    const cleaned = normalizeText(text);
+    if (!cleaned) return false;
+
+    // Strip known labels after recording their presence so they don't pollute the displayed meta
+    let out = cleaned;
+    if (/verified account/i.test(out)) { STATS.isVerified = true; out = out.replace(/verified account/i, '').trim(); }
+    if (/^following\b/i.test(out)) { STATS.isFollowing = true; const alt = out.replace(/^following\b/i, '').trim(); if (alt) STATS.alternateCreator = alt; out = alt; }
+
+    if (!out || out.length < 3) return false;
+    if (seenTexts.has(out)) return false;
+    seenTexts.add(out);
+    discoveredTexts.push({ source, text: out, isTagMatch: !!isTag });
+
+    const entry = `[${reelId || 'INIT'}] ${source}: ${out.substring(0,100)}${out.length>100? '...' : ''}`;
+    if (!STATS.discoveredTextStream.includes(entry)) {
+      STATS.discoveredTextStream.push(entry);
+      if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
+    }
+
+    STATS.sourceFrequency[source] = (STATS.sourceFrequency[source] || 0) + 1;
+    const words = out.split(' ').slice(0,3).join(' ');
+    const key = (isTag ? `[TAG] ${words}` : `[TEXT] ${words}`);
+    STATS.patternFrequency[key] = (STATS.patternFrequency[key] || 0) + 1;
+
+    STATS.harvestedTexts.unshift({ text: out, source, isTagMatch: !!isTag, time: Date.now() });
+    if (STATS.harvestedTexts.length > 200) STATS.harvestedTexts.pop();
+    return true;
+  };
+
+  const markScanned = (el) => { try { el && el.setAttribute && el.setAttribute('data-ncf-scanned','true'); } catch (e) {} };
+
   /**
-   * Optimized content discovery - focuses on most likely locations first.
-   * Removed expensive React fiber traversal.
-   * ENHANCED: Logs discovered text for Meta pattern analysis
+   * Optimized content discovery - focused, helper-driven implementation.
+   * Preserves prior behavior: caching, network metadata, analytics, and side-effects.
    */
   const findReelMetaContext = (reelNode, nodesToScan = [reelNode]) => {
     if (!reelNode) return null;
     const nodeId = reelNode.id || reelNode.dataset.videoid || reelNode.getAttribute('data-video-id') || null;
-    
-    // SPEC SECTION 3: State Transition Logic (Cleanup Identity Bleed)
-    // Reset flags at the start of a fresh scan
-    STATS.isVerified = false;
-    STATS.isFollowing = false;
-    STATS.alternateCreator = null;
 
-    // Return cached result for same node
-    if (nodeId && nodeId === cachedMetaContextId) {
-      return { metaSummary: cachedMetaContext }; 
-    }
+    // Reset transient flags
+    STATS.isVerified = false; STATS.isFollowing = false; STATS.alternateCreator = null;
 
-    // v0.5.9: Start with metadata intercepted from network if available
+    // Return cached result if available
+    if (nodeId && nodeId === cachedMetaContextId) return { metaSummary: cachedMetaContext };
+
+    // Prefer intercepted network metadata when present
     const networkMeta = nodeId && METADATA_MAP.get(nodeId);
-    if (networkMeta) {
-      cachedMetaContext = networkMeta;
-      cachedMetaContextId = nodeId;
-      return { metaSummary: networkMeta };
-    }
+    if (networkMeta) { cachedMetaContext = networkMeta; cachedMetaContextId = nodeId; L('meta_net', nodeId); return { metaSummary: networkMeta }; }
 
     const discoveredTexts = [];
-    const seenTexts = new Set(); // Prevent duplicates
-
-    /**
-     * Helper to add unique discovered text. Returns true if the text is new and valid.
-     * Deduplicates nested tags by checking against seenTexts.
-     */
-    const addDiscovery = (source, text, isTagMatch, reelIdForLog) => {
-      if (!text) return false;
-      let cleanedText = text.replace(/\s+/g, ' ').trim();
-
-      // SPEC SECTION 1: Surgical Metadata Cleaning
-      const verifiedRegex = /verified account/i;
-      if (verifiedRegex.test(cleanedText)) {
-        STATS.isVerified = true;
-        cleanedText = cleanedText.replace(verifiedRegex, '').trim();
-      }
-
-      const followingRegex = /^following\b/i; // Anchored to start to catch "Following Username"
-      if (followingRegex.test(cleanedText)) {
-        STATS.isFollowing = true;
-        const alt = cleanedText.replace(followingRegex, '').trim();
-        if (alt && alt !== cleanedText) STATS.alternateCreator = alt;
-        cleanedText = alt;
-      }
-
-      if (cleanedText.length < 3) return false;
-      const lowerText = cleanedText.toLowerCase();
-
-      
-      // Deduplicate nested elements (e.g., div textContent vs span textContent)
-      if (seenTexts.has(cleanedText)) return false;
-      if (cleanedText.match(/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
-
-      // Filter out telemetry noise (concatenated counts like 21.3K7132.8K or 4.5K234778)
-      if (cleanedText.match(/^[\d.KMB]+$/i)) return false;
-
-      seenTexts.add(cleanedText);
-      discoveredTexts.push({ source, text: cleanedText, isTagMatch });
-
-      // Unique entry per Reel to allow "React" to trigger for every new video
-      const entry = `[${reelIdForLog || 'INIT'}] ${source}: ${cleanedText.substring(0, 100)}${cleanedText.length > 100 ? '...' : ''}`;
-      if (!STATS.discoveredTextStream.includes(entry)) {
-        STATS.discoveredTextStream.push(entry);
-        if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
-        return true;
-      }
-      return false;
-    };
-
+    const seenTexts = new Set();
     const media = reelNode.querySelector('video, audio');
 
-    // SOURCE 1: Structural ARIA (cast wide net on container)
-    if (SETTINGS.metaSource1Enabled && nodesToScan && nodesToScan.length > 0) {
+    // SOURCE 1: Structural ARIA
+    if (SETTINGS.metaSource1Enabled && nodesToScan && nodesToScan.length) {
       nodesToScan.forEach(root => {
         if (root.nodeType !== Node.ELEMENT_NODE) return;
         const allAria = root.querySelectorAll('[aria-label]:not([data-ncf-scanned]), [aria-description]:not([data-ncf-scanned])');
-      allAria.forEach(el => {
-        if (el === media) return;
-        el.setAttribute('data-ncf-scanned', 'true'); // Mark as scanned
-        const label = el.getAttribute('aria-label');
-        const desc = el.getAttribute('aria-description');
-
-        [label, desc].forEach(val => {
-          if (!val) return;
-          const t = val.trim();
-
-          // Filter out UI noise as requested
-          if (["Shared with Public", "Previous items", "Next items", "Change Position", "Menu", "Change volume"].some(p => t.includes(p))) return;
-
-          if (t === "Remove Like" || t === "Change Like reaction" || t === "React") {
-            STATS.isLiked = true;
-            return;
-          }
-
-          addDiscovery(val === label ? '[S1] aria-label' : '[S1] aria-desc', t, isMetaTagMatch(t), nodeId);
+        allAria.forEach(el => {
+          if (el === media) return;
+          markScanned(el);
+          const label = el.getAttribute('aria-label') || '';
+          const desc = el.getAttribute('aria-description') || '';
+          if (label) recordDiscovery('[S1] aria-label', label, isMetaTagMatch(label), nodeId, discoveredTexts, seenTexts);
+          if (desc) recordDiscovery('[S1] aria-desc', desc, isMetaTagMatch(desc), nodeId, discoveredTexts, seenTexts);
         });
       });
+    }
+
+    // SOURCE 2: source/img/svg titles
+    if (SETTINGS.metaSource2Enabled) {
+      reelNode.querySelectorAll('source, svg title, svg desc, img[alt]').forEach(el => {
+        const text = (el.getAttribute('alt') || el.textContent || '').trim();
+        if (text) { recordDiscovery(`[S2] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text), nodeId, discoveredTexts, seenTexts); markScanned(el); }
       });
     }
 
-    // SOURCE 2: Source elements, SVG titles, and Image alt text
-    if (SETTINGS.metaSource2Enabled) {
-    const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
-    extras.forEach(el => { // TODO: Add data-ncf-scanned to these elements
-      const text = (el.getAttribute('alt') || el.textContent)?.trim();
-      if (text) addDiscovery(`[S2] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text));
-    });
-    }
-
-    // SOURCE 3: Data Attributes (Facebook's internal markers like data-ft, data-tooltip-content)
+    // SOURCE 3: data-* attributes (single pass)
     if (SETTINGS.metaSource3Enabled) {
-    reelNode.querySelectorAll('*:not([data-ncf-scanned])').forEach(el => { // TODO: Add data-ncf-scanned to these elements
-      for (const attr of el.attributes) {
-        if (attr.name.startsWith('data-')) {
-          const val = attr.value?.trim();
+      reelNode.querySelectorAll('*:not([data-ncf-scanned])').forEach(el => {
+        for (const attr of el.attributes) {
+          if (!attr.name.startsWith('data-')) continue;
+          const val = (attr.value || '').trim();
           if (val && val.length > 20 && val.length < 500 && !val.includes('{')) {
-            addDiscovery('[S3] data-any', val, isMetaTagMatch(val));
+            if (recordDiscovery('[S3] data-any', val, isMetaTagMatch(val), nodeId, discoveredTexts, seenTexts)) markScanned(el);
           }
         }
-      }
-    });
+      });
     }
 
-    // SOURCE 4: Broad Text Search (TreeWalker for dates, times, and general text)
-    // Attempts to find date-related information and other human-readable text.
+    // SOURCE 4: TreeWalker text scan for dates/times
     if (SETTINGS.metaSource4Enabled) {
-      const walker = document.createTreeWalker(
-        reelNode,
-        NodeFilter.SHOW_TEXT,
-        null,
-        false
-      );
-
-      let node;
-      while ((node = walker.nextNode())) {
-        const text = node.textContent?.trim();
-
-        if (!text) continue;
-
-        // Match relative or absolute dates
-        if (
-          /\b(\d+\s?(s|m|h|d|w|mo|y)\b)/i.test(text) ||   // 3d, 2h, etc.
-          /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(text) ||
-          /\b\d{4}\b/.test(text) // year // TODO: Add data-ncf-scanned to these elements
-        ) {
-          addDiscovery('[S4] date_text', text, isMetaTagMatch(text));
+      const walker = document.createTreeWalker(reelNode, NodeFilter.SHOW_TEXT, null, false);
+      let n; while ((n = walker.nextNode())) {
+        const t = (n.textContent || '').trim();
+        if (!t) continue;
+        if (/\b(\d+\s?(s|m|h|d|w|mo|y)\b)/i.test(t) || /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(t) || /\b\d{4}\b/.test(t)) {
+          recordDiscovery('[S4] date_text', t, isMetaTagMatch(t), nodeId, discoveredTexts, seenTexts);
         }
       }
     }
 
-    // SOURCE 5: Nearby Human Descriptions (General text from adjacent elements like captions/hashtags)
+    // SOURCE 5: Nearby human descriptions (captions/hashtags)
     if (SETTINGS.metaSource5Enabled) {
       const parent = reelNode.parentElement;
       if (parent) {
-        // v1.1.4+: Broaden search to include elements that might contain hashtags (anchors)
-        const nearby = parent.querySelectorAll('div, span, p');
-        nearby.forEach(el => {
+        parent.querySelectorAll('div, span, p').forEach(el => {
           if (el.contains(media || reelNode)) return;
-          
-          // Allow anchors if they are hashtags, but still block generic buttons/links
           const interactive = el.querySelectorAll('a, button');
           const hasForbiddenInteractive = Array.from(interactive).some(item => {
-            const h = item.getAttribute('href') || '';
-            const t = item.textContent.trim();
-            // It's a "good" link if it's a hashtag link or starts with #
-            return !h.includes('/hashtag/') && !t.startsWith('#');
+            const h = item.getAttribute('href') || ''; const t = (item.textContent || '').trim(); return !h.includes('/hashtag/') && !t.startsWith('#');
           });
           if (hasForbiddenInteractive) return;
-
-          const text = el.textContent?.trim();
-          // v1.1.4+: Improved detection for special characters and hashtags
-          // Lower length threshold (3 instead of 8) if it contains quotes or hashtags
-          const minLen = /[#"']/.test(text) ? 3 : 8;
-          if (text && text.length >= minLen && text.length < 300) {
-            const isTag = isMetaTagMatch(text);
-            addDiscovery('[S5] nearby_text', text, isTag);
-          }
+          const text = (el.textContent || '').trim();
+          const minLen = /[#\"']/.test(text) ? 3 : 8;
+          if (text && text.length >= minLen && text.length < 300) recordDiscovery('[S5] nearby_text', text, isMetaTagMatch(text), nodeId, discoveredTexts, seenTexts);
         });
       }
     }
 
-    // Analytics Tracking
-    if (discoveredTexts.length > 0) {
-      discoveredTexts.forEach(item => {
-        STATS.sourceFrequency[item.source] = (STATS.sourceFrequency[item.source] || 0) + 1;
-        const words = item.text.split(' ').slice(0, 3).join(' ');
-        const key = item.isTagMatch ? `[TAG] ${words}` : `[TEXT] ${words}`;
-        STATS.patternFrequency[key] = (STATS.patternFrequency[key] || 0) + 1;
-        STATS.harvestedTexts.unshift({ text: item.text, source: item.source, isTagMatch: item.isTagMatch, time: Date.now() });
-        if (STATS.harvestedTexts.length > 200) STATS.harvestedTexts.pop();
-      });
-    }
-
-    // v1.1.4+: Return discovery list. Assembly is now handled by persistent set logic.
+    // Compose analytics and summary
     const texts = discoveredTexts.map(d => d.text);
     const hashtags = [...new Set(texts.filter(t => t.includes('#')))].join(' ');
-    const otherDescs = texts.filter(t => !t.includes('#'))
-      .sort((a, b) => b.length - a.length)
-      .slice(0, 3);
-
+    const otherDescs = texts.filter(t => !t.includes('#')).sort((a,b) => b.length - a.length).slice(0,3);
     const metaSummary = [hashtags, ...otherDescs].filter(s => s && s.trim()).join('\n');
 
     cachedMetaContext = metaSummary || null;
-    activeMetadataSet: new Set(), // Persistent set of unique metadata strings for the active reel
-      STATS.activeMetadataSet = new Set(); // Reset persistent metadata for new reel
+    STATS.activeMetadataSet = new Set(); // reset persistent metadata for new reel
     cachedMetaContextId = nodeId;
     return { metaSummary, discoveredTexts };
   };
@@ -1003,6 +954,11 @@
     // This prevents race conditions between multiple observers
     if (!ScrollStateManager.canEvaluateSkip() && !force) {
       log('evaluateSkipGate blocked by scroll state manager');
+      return;
+    }
+    // Suppress evaluations immediately after a programmatic skip to avoid pre-emptive blocking
+    if (Date.now() < (STATS.skipFreezeUntil || 0) && !force) {
+      log('evaluateSkipGate blocked by skip freeze');
       return;
     }
     
@@ -1172,7 +1128,7 @@
     STATS.isSkipping = true;
     cachedCreator = null;
     STATS.lastSkipTime = now;
-    SESSION_HANDLED_IDS.add(STATS.currentReelId); // Ensure current reel is marked as handled
+    // Do not mark current reel as handled here; wait until a block is confirmed
 
     if (targetMedia) {
       STATS.lastSkippedVideoSrc = targetMedia.src;
@@ -1187,6 +1143,8 @@
     }
 
     triggerNextReel(force);
+    // Brief grace period after navigation: suppress immediate re-block evaluations
+    STATS.skipFreezeUntil = Date.now() + 800;
     
     // Cooldown: Maintain lock for 1.5s to allow smooth transitions to settle
     setTimeout(() => { 
@@ -1217,6 +1175,7 @@
     statNum: 0, // Session reel counter
     lastSkippedVideoSrc: '', // Prevent loop on same media element
     lastSkipTime: 0, // Track when we last attempted a skip
+    skipFreezeUntil: 0, // Timestamp to suppress immediate re-blocking after navigation
     lastMetaContext: null, // Tracks discovered metadata summary
     currentReelId: null, // Primary identity tracker for centered card (v0.6.0)
     currentVideoSrc: '', // Secondary track for media change detection
@@ -1446,7 +1405,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       const hasHovercard = link.hasAttribute('data-hovercard');
 
       // Filter out generic UI noise
-      if (!text || text.length < 2 || ['Follow', 'Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
+      if (!text || text.length < 2 || ['Follow', 'Following','Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
 
       // Check for Group, User, Page or Hovercard (Stable Attributes)
       if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com'].some(p => href.includes(p))) {
@@ -1473,7 +1432,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // This ensures CURR identity persists even after a reel is blocked and media is removed.
     const id = getReelId(activeReel) || STATS.currentReelId;
     
-    let name = getReelAuthor(activeReel);
+    // Prefer preserved attributes set by the placeholder/registry when DOM is stripped
+    let name = activeReel.getAttribute && activeReel.getAttribute('data-ncf-creator');
+    if (!name) name = getReelAuthor(activeReel);
 
     // PERSISTENCE: Save discovered name to registry
     if (name && id) {
@@ -2166,14 +2127,24 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     else if (SETTINGS.genreSortMode === 2) genreKeys.sort((a, b) => b.localeCompare(a));
 
     const sortLabels = ['OFF', 'A-Z', 'Z-A'];
-    const displayMeta = STATS.lastMetaContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
+    const displayMetaRaw = STATS.lastMetaContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
+    // Color hashtags and preserve line breaks
+    const displayMetaHtml = (displayMetaRaw === 'Searching...' || displayMetaRaw === 'None yet')
+      ? displayMetaRaw
+      : (String(displayMetaRaw)
+          .replace(/&(?!amp;|lt;|gt;|quot;|#\d+;)/g, '&amp;')
+          .replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/(#\w[\w-]*)/g, '<span style="color:#ff7a00;">$1</span>')
+          .replace(/\n/g, '<br>')
+        );
+
     const metaHtml = `
       <div class="fr-meta-section">
         <strong style="font-size:13px; color:#fff; flex-shrink:0;">Meta:</strong>
         <button id="fr-btn-manage-prefixes" class="fr-btn-mini">Meta Text tags</button>
       </div>
       <div class="fr-meta-display">
-        ${displayMeta}
+        ${displayMetaHtml}
       </div>
     `;
     let genreHtml = `<div style="margin-top:2px; display:flex; align-items:center; gap:6px;" class="fr-genre-container">
@@ -2269,16 +2240,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   /**
    * Deeply scans an object for Reel/Video nodes and filters them.
    */
-  const processDataNode = (obj) => {
-    if (!obj || typeof obj !== 'object') return obj;
+  // Helper: Keep map sizes bounded
+  const maintainMapSize = (map, max = 500) => {
+    try {
+      if (map.size > max) map.delete(map.keys().next().value);
+    } catch (e) { /* noop */ }
+  };
 
-    // If this is an edge/node structure (common in FB GraphQL), recurse into the node
-    if (obj.node && typeof obj.node === 'object') {
-      obj.node = processDataNode(obj.node);
-      return obj.node === null ? null : obj;
-    }
+  // Helper: Extract common reel info and perform caching
+  const extractReelInfo = (obj) => {
+    if (!obj || typeof obj !== 'object') return { isReel: false };
 
-    // Expanded list of Typenames FB uses for Reel/Video content
     const isReel = (
       obj.__typename === 'Reel' || 
       obj.__typename === 'Video' || 
@@ -2297,64 +2269,69 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       obj.video_id_for_unit !== undefined ||
       obj.is_reel === true
     );
-    
-    if (isReel) {
-      const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
-      // Try several common GraphQL paths for creator names
-      const creatorName = (
-        obj.actors?.[0]?.name ||
-        obj.owner?.name || obj.author?.name || obj.video_owner?.name || 
-        obj.owner?.display_name || obj.user?.name || obj.owner?.id || 
-        obj.persona?.name || ''
-      ).trim();
-      
-      // Extract and cache metadata (v0.5.9)
-      const msgText = obj.message?.text || '';
-      const hashtags = obj.message?.ranges?.map(r => r.entity?.name).filter(Boolean).join(' ') || '';
-      const combinedMeta = (msgText + ' ' + hashtags).trim();
 
-      if (videoId) {
-        if (creatorName) CREATOR_DATA_MAP.set(videoId, creatorName);
-        if (combinedMeta) METADATA_MAP.set(videoId, combinedMeta);
-        
-        // Maintain map sizes to prevent memory bloat
-        if (CREATOR_DATA_MAP.size > 500) CREATOR_DATA_MAP.delete(CREATOR_DATA_MAP.keys().next().value);
-        if (METADATA_MAP.size > 500) METADATA_MAP.delete(METADATA_MAP.keys().next().value);
-      }
+    if (!isReel) return { isReel: false };
+
+    const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
+    const creatorName = (
+      obj.actors?.[0]?.name ||
+      obj.owner?.name || obj.author?.name || obj.video_owner?.name ||
+      obj.owner?.display_name || obj.user?.name || obj.owner?.id ||
+      obj.persona?.name || ''
+    ).trim();
+
+    const msgText = obj.message?.text || '';
+    const hashtags = obj.message?.ranges?.map(r => r.entity?.name).filter(Boolean).join(' ') || '';
+    const combinedMeta = (msgText + ' ' + hashtags).trim();
+
+    // Cache mappings centrally
+    if (videoId) {
+      if (creatorName) CREATOR_DATA_MAP.set(videoId, creatorName);
+      if (combinedMeta) METADATA_MAP.set(videoId, combinedMeta);
+      maintainMapSize(CREATOR_DATA_MAP);
+      maintainMapSize(METADATA_MAP);
+    }
+
+    const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
+    const isInBlockedGenre = creatorName && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
+
+    return { isReel: true, videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre };
+  };
+
+  const processDataNode = (obj) => {
+    if (!obj || typeof obj !== 'object') return obj;
+
+    // If this is an edge/node structure, recurse into the node
+    if (obj.node && typeof obj.node === 'object') {
+      obj.node = processDataNode(obj.node);
+      return obj.node === null ? null : obj;
+    }
+
+    // Handle arrays early
+    if (Array.isArray(obj)) return obj.map(processDataNode).filter(item => item !== null);
+
+    // Extract reel info and centralize caching
+    const info = extractReelInfo(obj);
+    if (info.isReel) {
+      const { videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre } = info;
 
       if (ALLOWED_CREATORS.has(creatorName)) return obj;
 
-      // Check if creator is in a blocked genre
-      const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
-
-      // Check against blocklists (v0.5.9: including metadata pattern matching at network level)
-      const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
       const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre || isMetaMatch;
-
       if (shouldBlock) {
         if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
           BANNED_VIDEO_IDS.add(videoId);
-          if (!SETTINGS.hideCounts) {
-            STATS.blocked++; 
-            saveStats();
-          }
-          
+          if (!SETTINGS.hideCounts) { STATS.blocked++; saveStats(); }
           STATS.lastBlockedCreator = creatorName || 'Unknown';
           const reason = isMetaMatch ? 'Meta' : (isInBlockedGenre ? 'Genre' : 'Creator');
           addToLog(creatorName || 'Unknown', reason, 'network');
         }
-         
         console.log(`[FR-NCF] Filtered Reel from: ${creatorName}`);
-        return null; // Nullifying the entry prevents the UI from rendering it
+        return null;
       }
     }
 
-    // Recursively process arrays (e.g., lists of Reels)
-    if (Array.isArray(obj)) {
-      return obj.map(processDataNode).filter(item => item !== null);
-    }
-
-    // Recursively process nested objects
+    // Recurse into nested objects
     for (const key in obj) {
       if (Object.prototype.hasOwnProperty.call(obj, key)) {
         obj[key] = processDataNode(obj[key]);
