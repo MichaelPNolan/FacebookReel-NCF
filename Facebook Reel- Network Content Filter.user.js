@@ -829,10 +829,9 @@
       
       // Deduplicate nested elements (e.g., div textContent vs span textContent)
       if (seenTexts.has(cleanedText)) return false;
+      if (cleanedText.match(/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
 
-      // v1.1.4+: Filter out UI chrome, status flags (Following/Verified), and control labels
-      if (cleanedText.match(/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored|verified account)$/i)) return false;
-      if (lowerText.startsWith('following')) return false;
+      // Filter out telemetry noise (concatenated counts like 21.3K7132.8K or 4.5K234778)
       if (cleanedText.match(/^[\d.KMB]+$/i)) return false;
 
       seenTexts.add(cleanedText);
