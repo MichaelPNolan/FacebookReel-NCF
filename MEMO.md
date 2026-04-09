@@ -9,6 +9,7 @@
 - **Cleanup**: Fully removed legacy metadata sources 1, 2, 4, and 7 to streamline scanning and configuration.
 - **UI Sync**: Updated the metadata options context menu to match the new sequential numbering.
 - **Telemetry Filtering**: Implemented a regex filter in `addDiscovery` to suppress concatenated count strings (e.g., "213K3.9K5.9K") from the metadata stream.
+- **Hashtag & Quote Support**: Refined Source 5 to allow hashtags (anchor tags) and reduced length thresholds for strings containing special characters (`#`, `"`, `'`).
 
 ### Version 1.1.3 (One-Shot Blocking & Identity Persistence):
 - **One-Shot Guard**: Implemented `data-ncf-blocked` attribute to prevent redundant destructive cleanup on already-blocked reels.

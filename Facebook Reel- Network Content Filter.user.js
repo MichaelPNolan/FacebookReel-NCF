@@ -43,6 +43,20 @@
   // Helper for consistent logging and token saving
   const log = (...msg) => console.log('[FR-NCF]', ...msg);
 
+  /**
+   * Centralized Token-Shaving Logger
+   * Reduces function body size while maintaining detailed debug output.
+   */
+  const L = (key, ...args) => {
+    const templates = {
+      reg_net: "[FR-NCF] Registry: Net Match",
+      reg_dom: "[FR-NCF] Registry: DOM Match",
+      reg_add: "[FR-NCF] Registry: Added",
+      reg_del: "[FR-NCF] Registry: Purged Oldest"
+    };
+    if (SETTINGS.debugMode) console.log(`${templates[key] || key}:`, ...args);
+  };
+
   // Load filters from localStorage or use defaults
   const loadSet = (key, defaults) => {
     try {
@@ -112,48 +126,42 @@
   const SESSION_REEL_REGISTRY = new Map(); // id -> { name, isBlocked, timestamp }
   const MAX_REGISTRY_SIZE = 500; // v1.1.4: Expanded to track more reels before purging
 
-  // Unified registry management (v0.7.4: Merged updateReelRegistry and registerReel)
-  const updateReelRegistry = (reelId, creatorName, isBlocked = false) => {
-      if (!reelId || reelId === 'searching' || reelId === 'none') return;
+  // Optimized Registry Management (v1.1.4 Token-Shaving Edition)
+   /*
+   * ARCHITECTURAL RULE: Do NOT remove L() logging calls. 
+   * They are required for HUD Activity Log synchronization.
+   * Optimize logic only; maintain all L() hooks.
+   */
+  const updateReelRegistry = (id, name, isBlocked = false) => {
+    if (!id || id === 'searching' || id === 'none') return;
 
-      // Prioritize network data if available
-      if (CREATOR_DATA_MAP.has(reelId)) {
-          creatorName = CREATOR_DATA_MAP.get(reelId);
-          log(`RegisterReel: Using network creator for ${reelId}: ${creatorName}`);
-      }
+    let resolved = CREATOR_DATA_MAP.get(id) || name;
+    if (CREATOR_DATA_MAP.has(id)) L('reg_net', id, resolved);
 
-      // Fallback to DOM scraping if network data is missing
-      if (!creatorName || creatorName === 'Unknown') {
-          const activeReel = getActiveReel();
-          if (activeReel) {
-              creatorName = getReelAuthor(activeReel);
-              log(`RegisterReel: Using DOM creator for ${reelId}: ${creatorName}`);
-          }
+    if (!resolved || resolved === 'Unknown') {
+      const active = getActiveReel();
+      if (active) {
+        resolved = getReelAuthor(active);
+        L('reg_dom', id, resolved);
       }
+    }
 
-      // Registry management with size constraints
-      if (SESSION_REEL_REGISTRY.has(reelId)) {
-          const entry = SESSION_REEL_REGISTRY.get(reelId);
-          // v1.1.4: Prevent overriding a known name with a "Searching..." placeholder
-          if (creatorName && !['Unknown', 'Searching...', 'none'].includes(creatorName)) {
-              entry.name = creatorName;
-          }
-          if (isBlocked) entry.isBlocked = true; 
-          entry.timestamp = Date.now();
-      } else {
-          if (SESSION_REEL_REGISTRY.size >= MAX_REGISTRY_SIZE) {
-              const oldestKey = SESSION_REEL_REGISTRY.keys().next().value;
-              SESSION_REEL_REGISTRY.delete(oldestKey);
-              log(`Registry: Removed oldest entry for ${oldestKey}`);
-          }
-          SESSION_REEL_REGISTRY.set(reelId, {
-              name: creatorName || 'Unknown',
-              isBlocked,
-              timestamp: Date.now(),
-              statNum: null // Assigned when first logged
-          });
-          log(`Registry: Added ${reelId}: ${creatorName || 'Unknown'}`);
+    const entry = SESSION_REEL_REGISTRY.get(id);
+    const isValid = resolved && !['Unknown', 'Searching...', 'none'].includes(resolved);
+
+    if (entry) {
+      if (isValid) entry.name = resolved;
+      if (isBlocked) entry.isBlocked = true;
+      entry.timestamp = Date.now();
+    } else {
+      if (SESSION_REEL_REGISTRY.size >= MAX_REGISTRY_SIZE) {
+        const oldest = SESSION_REEL_REGISTRY.keys().next().value;
+        SESSION_REEL_REGISTRY.delete(oldest);
+        L('reg_del', oldest);
       }
+      SESSION_REEL_REGISTRY.set(id, { name: resolved || 'Unknown', isBlocked, timestamp: Date.now(), statNum: null });
+      L('reg_add', id, resolved);
+    }
   };
 
   // Enhanced logging function with registry association
@@ -795,7 +803,7 @@
     
     // Return cached result for same node
     if (nodeId && nodeId === cachedMetaContextId) {
-      return cachedMetaContext; 
+      return { metaSummary: cachedMetaContext }; 
     }
 
     // v0.5.9: Start with metadata intercepted from network if available
@@ -803,7 +811,7 @@
     if (networkMeta) {
       cachedMetaContext = networkMeta;
       cachedMetaContextId = nodeId;
-      return networkMeta;
+      return { metaSummary: networkMeta };
     }
 
     const discoveredTexts = [];
@@ -819,8 +827,6 @@
       
       // Deduplicate nested elements (e.g., div textContent vs span textContent)
       if (seenTexts.has(cleanedText)) return false;
-
-      // Filter out pure UI chrome / control labels that waste space in the Meta display
       if (cleanedText.match(/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
 
       // Filter out telemetry noise (concatenated counts like 21.3K7132.8K or 4.5K234778)
@@ -840,49 +846,6 @@
     };
 
     const media = reelNode.querySelector('video, audio');
-
-    // SOURCE 1: Media element attributes (Video/Audio)
-    if (SETTINGS.metaSource1Enabled && media) {
-      let el = media;
-      for (let i = 0; i < 3 && el; i++, el = el.parentElement) {
-        const label = el.getAttribute?.('aria-label');
-        const title = el.getAttribute?.('title');
-
-        if (label) addDiscovery('[S1] aria-label', label, isMetaTagMatch(label));
-        if (title) addDiscovery('[S1] title', title, isMetaTagMatch(title));
-  }
-}
-
-    // SOURCE 2: aria-describedby & aria-labelledby (Official accessibility descriptions)
-    if (SETTINGS.metaSource2Enabled && media) {
-      let el = media;
-      for (let i = 0; i < 3 && el; i++, el = el.parentElement) {
-        ['aria-describedby', 'aria-labelledby'].forEach(attr => {
-          if (el.hasAttribute?.(attr)) {
-            const ids = el.getAttribute(attr).split(' ');
-            ids.forEach(id => {
-              const trimmedId = id.trim();
-              if (!trimmedId) return;
-
-              const target = document.getElementById(trimmedId) || 
-                             (trimmedId ? document.querySelector(`#${CSS.escape(trimmedId)}`) : null);
-              
-              if (target?.textContent) {
-                addDiscovery(`[S2] ${attr}`, target.textContent.trim(), isMetaTagMatch(target.textContent));
-              }
-
-              setTimeout(() => {
-                const retry = document.getElementById(trimmedId) || 
-                              (trimmedId ? document.querySelector(`#${CSS.escape(trimmedId)}`) : null);
-                if (retry?.textContent) {
-                  addDiscovery(`[S2 retry] ${attr}`, retry.textContent.trim(), isMetaTagMatch(retry.textContent));
-                }
-              }, 300);
-            });
-          }
-        });
-      }
-    }
 
     // SOURCE 1: Structural ARIA (cast wide net on container)
     if (SETTINGS.metaSource1Enabled && nodesToScan && nodesToScan.length > 0) {
@@ -933,7 +896,7 @@
       });
     }
 
-    // SOURCE 2: Source elements & SVG titles
+    // SOURCE 2: Source elements, SVG titles, and Image alt text
     if (SETTINGS.metaSource2Enabled) {
     const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
     extras.forEach(el => { // TODO: Add data-ncf-scanned to these elements
@@ -942,7 +905,7 @@
     });
     }
 
-    // SOURCE 3: Data Attributes (Facebook's internal markers)
+    // SOURCE 3: Data Attributes (Facebook's internal markers like data-ft, data-tooltip-content)
     if (SETTINGS.metaSource3Enabled) {
     reelNode.querySelectorAll('*:not([data-ncf-scanned])').forEach(el => { // TODO: Add data-ncf-scanned to these elements
       for (const attr of el.attributes) {
@@ -956,8 +919,8 @@
     });
     }
 
-    // SOURCE 4: Broad ARIA Search (ARIA references anywhere in container)
-    // NEW: Attempt to find date-related information using TreeWalker
+    // SOURCE 4: Broad Text Search (TreeWalker for dates, times, and general text)
+    // Attempts to find date-related information and other human-readable text.
     if (SETTINGS.metaSource4Enabled) {
       const walker = document.createTreeWalker(
         reelNode,
@@ -983,15 +946,30 @@
       }
     }
 
-    // SOURCE 5: Nearby Human Descriptions (Stream to HUD)
+    // SOURCE 5: Nearby Human Descriptions (General text from adjacent elements like captions/hashtags)
     if (SETTINGS.metaSource5Enabled) {
       const parent = reelNode.parentElement;
-      if (parent) { // TODO: Add data-ncf-scanned to these elements
+      if (parent) {
+        // v1.1.4+: Broaden search to include elements that might contain hashtags (anchors)
         const nearby = parent.querySelectorAll('div, span, p');
         nearby.forEach(el => {
-          if (el.contains(media || reelNode) || el.querySelector('button, a')) return; 
+          if (el.contains(media || reelNode)) return;
+          
+          // Allow anchors if they are hashtags, but still block generic buttons/links
+          const interactive = el.querySelectorAll('a, button');
+          const hasForbiddenInteractive = Array.from(interactive).some(item => {
+            const h = item.getAttribute('href') || '';
+            const t = item.textContent.trim();
+            // It's a "good" link if it's a hashtag link or starts with #
+            return !h.includes('/hashtag/') && !t.startsWith('#');
+          });
+          if (hasForbiddenInteractive) return;
+
           const text = el.textContent?.trim();
-          if (text && text.length > 8 && text.length < 300) {
+          // v1.1.4+: Improved detection for special characters and hashtags
+          // Lower length threshold (3 instead of 8) if it contains quotes or hashtags
+          const minLen = /[#"']/.test(text) ? 3 : 8;
+          if (text && text.length >= minLen && text.length < 300) {
             const isTag = isMetaTagMatch(text);
             addDiscovery('[S5] nearby_text', text, isTag);
           }
@@ -1011,14 +989,18 @@
       });
     }
 
-    // Final Assembly (Top 3 longest strings for HUD)
-    const metaSummary = discoveredTexts
-      .sort((a, b) => b.text.length - a.text.length)
-      .slice(0, 3)
-      .map(d => d.text)
-      .join('\n');
+    // v1.1.4+: Return discovery list. Assembly is now handled by persistent set logic.
+    const texts = discoveredTexts.map(d => d.text);
+    const hashtags = [...new Set(texts.filter(t => t.includes('#')))].join(' ');
+    const otherDescs = texts.filter(t => !t.includes('#'))
+      .sort((a, b) => b.length - a.length)
+      .slice(0, 3);
+
+    const metaSummary = [hashtags, ...otherDescs].filter(s => s && s.trim()).join('\n');
 
     cachedMetaContext = metaSummary || null;
+    activeMetadataSet: new Set(), // Persistent set of unique metadata strings for the active reel
+      STATS.activeMetadataSet = new Set(); // Reset persistent metadata for new reel
     cachedMetaContextId = nodeId;
     return { metaSummary, discoveredTexts };
   };
@@ -2713,8 +2695,21 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     if (newNodes.length > 0) {
         const result = findReelMetaContext(activeReel, newNodes);
-        if (result?.metaSummary) STATS.lastMetaContext = result.metaSummary;
-        updateUI();
+        if (result?.discoveredTexts) {
+            // v1.1.4+: Accumulate new discoveries into the persistent set to handle "see more" expansion
+            result.discoveredTexts.forEach(d => STATS.activeMetadataSet.add(d.text));
+            
+            // Re-calculate the cumulative summary from the set
+            const texts = Array.from(STATS.activeMetadataSet);
+            const hashtags = [...new Set(texts.filter(t => t.includes('#')))].join(' ');
+            const otherDescs = texts.filter(t => !t.includes('#'))
+                .sort((a, b) => b.length - a.length)
+                .slice(0, 3)
+                .map(t => t);
+            
+            STATS.lastMetaContext = [hashtags, ...otherDescs].filter(s => s && s.trim()).join('\n');
+            updateUI();
+        }
     }
   });
 
@@ -2784,7 +2779,20 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (now - lastMetadataScan > 1000 && !STATS.isSkipping) {
       const activeReel = getActiveReel();
       if (activeReel) {
-        STATS.lastMetaContext = findReelMetaContext(activeReel);
+        const result = findReelMetaContext(activeReel); // Scans whole reel periodically
+        if (result?.discoveredTexts) {
+            result.discoveredTexts.forEach(d => STATS.activeMetadataSet.add(d.text));
+            
+            const texts = Array.from(STATS.activeMetadataSet);
+            const hashtags = [...new Set(texts.filter(t => t.includes('#')))].join(' ');
+            const otherDescs = texts.filter(t => !t.includes('#'))
+                .sort((a, b) => b.length - a.length)
+                .slice(0, 3)
+                .map(t => t);
+            
+            STATS.lastMetaContext = [hashtags, ...otherDescs].filter(s => s && s.trim()).join('\n');
+            updateUI();
+        }
       }
       lastMetadataScan = now;
     }

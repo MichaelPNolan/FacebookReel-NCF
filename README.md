@@ -4,7 +4,7 @@
 A userscript designed to help users take control of their Facebook Reels experience by filtering content at the network level. The script intercepts GraphQL responses before they render, allowing for proactive content filtering rather than reactive hiding.
 
 ## Current Version
-**v1.1.0** (Updated April 7, 2026)
+**v1.1.4** (Updated April 7, 2026)
 
 ## Key Features
 
