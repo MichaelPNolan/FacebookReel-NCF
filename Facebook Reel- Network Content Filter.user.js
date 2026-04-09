@@ -339,15 +339,11 @@
     genreDenseMode: false, // NEW: 0.4.2 - Debug mode for Metadata pattern discovery
     debugMode: false,
     // NEW: 0.8.17 - Meta Source Configuration
-    metaSource1Enabled: true, // Media element attributes
-    metaSource2Enabled: true, // aria-describedby & aria-labelledby on media
-    metaSource3Enabled: true, // Structural ARIA on any element
-    metaSource4Enabled: true, // Dynamic Overlays & Subtitles
-    metaSource5Enabled: true, // Source elements & SVG titles
-    metaSource6Enabled: true, // Data Attributes
-    metaSource7Enabled: true, // Hidden Metadata Divs
-    metaSource8Enabled: true, // Broad ARIA Search
-    metaSource9Enabled: true  // Nearby Human Descriptions
+    metaSource1Enabled: true, // Structural ARIA on any element
+    metaSource2Enabled: true, // Source elements & SVG titles
+    metaSource3Enabled: true, // Data Attributes
+    metaSource4Enabled: true, // Broad ARIA Search
+    metaSource5Enabled: true  // Nearby Human Descriptions
   });
 
   const saveFilters = () => {
@@ -827,6 +823,9 @@
       // Filter out pure UI chrome / control labels that waste space in the Meta display
       if (cleanedText.match(/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
 
+      // Filter out telemetry noise (concatenated counts like 21.3K7132.8K or 4.5K234778)
+      if (cleanedText.match(/^[\d.KMB]+$/i)) return false;
+
       seenTexts.add(cleanedText);
       discoveredTexts.push({ source, text: cleanedText, isTagMatch });
 
@@ -885,8 +884,8 @@
       }
     }
 
-    // SOURCE 3: Structural ARIA (cast wide net on container)
-    if (SETTINGS.metaSource3Enabled && nodesToScan && nodesToScan.length > 0) {
+    // SOURCE 1: Structural ARIA (cast wide net on container)
+    if (SETTINGS.metaSource1Enabled && nodesToScan && nodesToScan.length > 0) {
       nodesToScan.forEach(root => {
         if (root.nodeType !== Node.ELEMENT_NODE) return;
         const allAria = root.querySelectorAll('[aria-label]:not([data-ncf-scanned]), [aria-description]:not([data-ncf-scanned])');
@@ -904,7 +903,7 @@
           // Filter out UI noise as requested
           if (["Shared with Public", "Previous items", "Next items", "Change Position", "Menu", "Change volume"].some(p => t.includes(p))) return;
 
-          const isNewDiscovery = addDiscovery(val === label ? '[S3] aria-label' : '[S3] aria-desc', t, isMetaTagMatch(t), nodeId);
+          const isNewDiscovery = addDiscovery(val === label ? '[S1] aria-label' : '[S1] aria-desc', t, isMetaTagMatch(t), nodeId);
           
           if (isNewDiscovery) {
             if (t === "React") STATS.isLiked = true;
@@ -928,67 +927,38 @@
             return;
           }
 
-          addDiscovery(val === label ? '[S3] aria-label' : '[S3] aria-desc', t, isMetaTagMatch(t));
+          addDiscovery(val === label ? '[S1] aria-label' : '[S1] aria-desc', t, isMetaTagMatch(t));
         });
       });
       });
     }
 
-    // SOURCE 4: Dynamic Overlays & Subtitles (Scanning for specific classes and patterns)
-    if (SETTINGS.metaSource4Enabled) {
-    const dynamicText = reelNode.querySelectorAll(
-      'div[class*="subtitle"], div[class*="caption"], div[class*="overlay"], div[class*="text"], ' +
-      'span[class*="subtitle"], span[class*="caption"], span[class*="text"], ' +
-      'p[class*="subtitle"], p[class*="caption"], ' +
-      'div[role="presentation"], div[aria-live="polite"]'
-    );
-    dynamicText.forEach(el => {
-      // Skip interactive elements
-      if (el.querySelector('button, a, input')) return;
-      const text = el.textContent?.trim();
-      if (text && text.length > 3 && text.length < 1000) {
-        addDiscovery('[S4] dynamic_text', text, isMetaTagMatch(text));
-      }
-    });
-    }
-
-    // SOURCE 5: Source elements & SVG titles
-    if (SETTINGS.metaSource5Enabled) {
+    // SOURCE 2: Source elements & SVG titles
+    if (SETTINGS.metaSource2Enabled) {
     const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
     extras.forEach(el => { // TODO: Add data-ncf-scanned to these elements
       const text = (el.getAttribute('alt') || el.textContent)?.trim(); 
-      if (text) addDiscovery(`[S5] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text));
+      if (text) addDiscovery(`[S2] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text));
     });
     }
 
-    // SOURCE 6: Data Attributes (Facebook's internal markers)
-    if (SETTINGS.metaSource6Enabled) {
+    // SOURCE 3: Data Attributes (Facebook's internal markers)
+    if (SETTINGS.metaSource3Enabled) {
     reelNode.querySelectorAll('*:not([data-ncf-scanned])').forEach(el => { // TODO: Add data-ncf-scanned to these elements
       for (const attr of el.attributes) {
         if (attr.name.startsWith('data-')) {
           const val = attr.value?.trim();
           if (val && val.length > 20 && val.length < 500 && !val.includes('{')) {
-            addDiscovery('[S6+] data-any', val, isMetaTagMatch(val));
+            addDiscovery('[S3] data-any', val, isMetaTagMatch(val));
           }
         }
       }
     });
     }
 
-    // SOURCE 7: Hidden Metadata Divs
-    if (SETTINGS.metaSource7Enabled) {
-    const hidden = reelNode.querySelectorAll('div[style*="display:none"]:not([data-ncf-scanned]), div[hidden]:not([data-ncf-scanned]), div[aria-hidden="true"]:not([data-ncf-scanned])'); // TODO: Add data-ncf-scanned to these elements
-    hidden.forEach(el => {
-      const text = el.textContent?.trim();
-      if (text && text.length > 10 && text.length < 1000 && !text.includes('{')) {
-        addDiscovery('[S7] hidden_meta', text, isMetaTagMatch(text));
-      }
-    });
-    }
-
-    // SOURCE 8: Broad ARIA Search (ARIA references anywhere in container)
+    // SOURCE 4: Broad ARIA Search (ARIA references anywhere in container)
     // NEW: Attempt to find date-related information using TreeWalker
-    if (SETTINGS.metaSource8Enabled) {
+    if (SETTINGS.metaSource4Enabled) {
       const walker = document.createTreeWalker(
         reelNode,
         NodeFilter.SHOW_TEXT,
@@ -1008,13 +978,13 @@
           /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(text) ||
           /\b\d{4}\b/.test(text) // year // TODO: Add data-ncf-scanned to these elements
         ) {
-          addDiscovery('[S8] date_text', text, isMetaTagMatch(text));
+          addDiscovery('[S4] date_text', text, isMetaTagMatch(text));
         }
       }
     }
 
-    // SOURCE 9: Nearby Human Descriptions (Stream to HUD)
-    if (SETTINGS.metaSource9Enabled) {
+    // SOURCE 5: Nearby Human Descriptions (Stream to HUD)
+    if (SETTINGS.metaSource5Enabled) {
       const parent = reelNode.parentElement;
       if (parent) { // TODO: Add data-ncf-scanned to these elements
         const nearby = parent.querySelectorAll('div, span, p');
@@ -1023,7 +993,7 @@
           const text = el.textContent?.trim();
           if (text && text.length > 8 && text.length < 300) {
             const isTag = isMetaTagMatch(text);
-            addDiscovery('[S9] nearby_text', text, isTag);
+            addDiscovery('[S5] nearby_text', text, isTag);
           }
         });
       }
@@ -2108,19 +2078,21 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           `;
 
           const metaSourceLabels = [
-            'Media Attributes', 'Media aria-describedby/labelledby', 'Structural ARIA',
-            'Dynamic Overlays/Subtitles', 'Source/SVG/Img Alt', 'Data Attributes (Generic)',
-            'Hidden Metadata Divs', 'Date/Time Text (TreeWalker)', 'Nearby Human Descriptions'
+            'Structural ARIA',
+            'Source/SVG/Img Alt',
+            'Data Attributes (Generic)',
+            'Date/Time Text (TreeWalker)',
+            'Nearby Human Descriptions'
           ];
 
           let menuHtml = '';
-          for (let i = 1; i <= 9; i++) {
+          for (let i = 1; i <= 5; i++) {
             const settingKey = `metaSource${i}Enabled`;
             const isChecked = SETTINGS[settingKey];
             menuHtml += `
               <div class="fr-option-row fr-meta-ctx-item" data-source="${i}" style="margin-bottom:4px; padding:2px 5px; cursor:pointer; display:flex; align-items:center;">
                 <input type="checkbox" ${isChecked ? 'checked' : ''} style="pointer-events:none;">
-                <span style="color:#0f4; margin-left:8px;">${i}. ${metaSourceLabels[i - 1]}</span>
+                <span style="color:#0f4; margin-left:8px;">${i}. ${metaSourceLabels[i-1]}</span>
               </div>
             `;
           }

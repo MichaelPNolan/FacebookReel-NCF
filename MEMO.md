@@ -1,8 +1,14 @@
 # Project: Facebook Reel - Network Content Filter
 ## Project Status (as of April 8, 2026)
 
-### Current Version: v1.1.3+ (Stable Release)
-- One-Shot Blocking, Identity Preservation & Expanded Registry
+### Current Version: v1.1.4 (Stable Release)
+- One-Shot Blocking, Identity Preservation & Metadata Optimization
+
+### Version 1.1.4 (Metadata Source Optimization):
+- **Source Renumbering**: Renumbered active metadata sources to a sequential 1-5 list.
+- **Cleanup**: Fully removed legacy metadata sources 1, 2, 4, and 7 to streamline scanning and configuration.
+- **UI Sync**: Updated the metadata options context menu to match the new sequential numbering.
+- **Telemetry Filtering**: Implemented a regex filter in `addDiscovery` to suppress concatenated count strings (e.g., "213K3.9K5.9K") from the metadata stream.
 
 ### Version 1.1.3 (One-Shot Blocking & Identity Persistence):
 - **One-Shot Guard**: Implemented `data-ncf-blocked` attribute to prevent redundant destructive cleanup on already-blocked reels.
