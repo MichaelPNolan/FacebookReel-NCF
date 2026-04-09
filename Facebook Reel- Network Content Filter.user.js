@@ -824,12 +824,15 @@
     const addDiscovery = (source, text, isTagMatch, reelIdForLog) => {
       if (!text || text.length < 3) return false;
       const cleanedText = text.replace(/\s+/g, ' ').trim();
+      const lowerText = cleanedText.toLowerCase();
+
       
       // Deduplicate nested elements (e.g., div textContent vs span textContent)
       if (seenTexts.has(cleanedText)) return false;
-      if (cleanedText.match(/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
 
-      // Filter out telemetry noise (concatenated counts like 21.3K7132.8K or 4.5K234778)
+      // v1.1.4+: Filter out UI chrome, status flags (Following/Verified), and control labels
+      if (cleanedText.match(/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored|verified account)$/i)) return false;
+      if (lowerText.startsWith('following')) return false;
       if (cleanedText.match(/^[\d.KMB]+$/i)) return false;
 
       seenTexts.add(cleanedText);
@@ -870,6 +873,7 @@
           
           if (isNewDiscovery) {
             if (t === "React") STATS.isLiked = true;
+            if (t === "Verified account") STATS.isVerified = true;
             
             if (lowerT.startsWith("following")) {
               STATS.isFollowing = true;
@@ -900,7 +904,8 @@
     if (SETTINGS.metaSource2Enabled) {
     const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
     extras.forEach(el => { // TODO: Add data-ncf-scanned to these elements
-      const text = (el.getAttribute('alt') || el.textContent)?.trim(); 
+      const text = (el.getAttribute('alt') || el.textContent)?.trim();
+      if (text === "Verified account") STATS.isVerified = true;
       if (text) addDiscovery(`[S2] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text));
     });
     }
@@ -1279,6 +1284,7 @@
     currentReelId: null, // Primary identity tracker for centered card (v0.6.0)
     currentVideoSrc: '', // Secondary track for media change detection
     isLiked: false, // NEW v0.8.17: Track if reel is already liked
+    isVerified: false, // v1.1.4+: Track verified status
     isFollowing: false, // NEW v0.8.17: Track if creator is followed
     alternateCreator: null, // NEW v0.8.17: Fallback name from Source 3
     log: [], // Store recent block/skip events
@@ -2177,8 +2183,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Dynamic Search status for UI
     const searchingHtml = STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>';
     
-    const statusIcons = (STATS.isLiked ? ' 👍' : '') + (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
-    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>${statusIcons}`;
+    // v1.1.4+: Status badges moved next to Block button
+    const statusIcons = (STATS.isLiked ? ' 👍' : '') + 
+                        (STATS.isVerified ? ' <span style="color:#2196F3; font-weight:bold;">[Verified]</span>' : '') + 
+                        (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
+    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${currentCreator || searchingHtml}</span>`;
     
     // v0.7.9: Robust LAST display - Look up the previous reel in the registry and wait for a valid name.
     const prevEntry = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
@@ -2294,7 +2303,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       ${statsDisplay}
       <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
       ${diagnosticLine}
-      <button id="fr-btn-block-user" class="fr-btn-danger">Block Current</button>
+      <div style="display:flex; align-items:center; gap:5px; margin-bottom:2px;">
+        <button id="fr-btn-block-user" class="fr-btn-danger">Block Current</button>
+        <div style="font-size:10px; white-space:nowrap;">${statusIcons}</div>
+      </div>
       ${metaHtml}
       ${genreHtml}
       ${logHtml}
@@ -2576,6 +2588,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       
       // Reset v0.8.17 status flags for new reel
       STATS.isLiked = false;
+      STATS.isVerified = false;
       STATS.isFollowing = false;
       STATS.alternateCreator = null;
       
