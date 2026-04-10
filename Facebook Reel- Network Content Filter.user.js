@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.5
+// @version     1.1.7
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -57,76 +57,42 @@
     if (SETTINGS.debugMode) console.log(`${templates[key] || key}:`, ...args);
   };
 
-  // Load filters from localStorage or use defaults
-  const loadSet = (key, defaults) => {
-    try {
-      let data = GM_getValue(key);
-      if (data === undefined) {
-        // Migration from legacy localStorage
-        const legacy = localStorage.getItem(key);
-        if (legacy) {
-          data = JSON.parse(legacy);
-          GM_setValue(key, data);
-        }
-      }
-      if (data) return new Set(data);
-    } catch (e) {
-      console.error(`[FR-NCF] Error loading set ${key}:`, e);
-    } 
-    return new Set(defaults);
+  // Unified Storage & UI Helpers
+  const DB = {
+    load: (k, d, s) => {
+      let v = GM_getValue(k);
+      if (v === undefined) { const l = localStorage.getItem(k); if (l) v = JSON.parse(l); }
+      return v ? (s ? new Set(v) : v) : (s ? new Set(d) : d);
+    },
+    save: (k, v) => GM_setValue(k, v instanceof Set ? [...v] : v)
   };
 
-  const loadObj = (key, defaults) => {
-    try {
-      let data = GM_getValue(key);
-      if (data === undefined) {
-        // Migration from legacy localStorage
-        const legacy = localStorage.getItem(key);
-        if (legacy) {
-          data = JSON.parse(legacy);
-          GM_setValue(key, data);
-        }
-      }
-      if (data) return data;
-    } catch (e) {
-      console.error(`[FR-NCF] Error loading object ${key}:`, e);
-    } 
-    return defaults;
+  const UI = {
+    dirty: (s, v = true) => s ? (STATS.uiDirty[s] = v) : Object.keys(STATS.uiDirty).forEach(k => STATS.uiDirty[k] = v),
+    sync: (s = 'main') => { saveSettings(); UI.dirty(s); updateUI(); }
   };
-
-  const saveSet = (key, set) => GM_setValue(key, [...set]);
-  const saveObj = (key, obj) => GM_setValue(key, obj);
 
   // Configuration for Meta Text Tags used to identify specific patterns in metadata
-  const META_TEXT_TAGS = loadSet('fr_ncf_meta_tags', ['May be', 'Image may contain', 'Video of', 'Reel showing', 'Image contains']);
-
-  /**
-   * Helper to check if a text contains ANY of our Metadata Tags.
-   */
+  const META_TEXT_TAGS = DB.load('fr_ncf_meta_tags', ['May be', 'Image may contain', 'Video of', 'Reel showing', 'Image contains'], true);
   const isMetaTagMatch = (text) => {
     if (!text || typeof text !== 'string') return false;
     const lower = text.toLowerCase();
     return [...META_TEXT_TAGS].some(tag => lower.includes(tag.toLowerCase()));
   };
 
-  const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
-  const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
-  const GENRE_DATA = loadObj('fr_ncf_genres', {});
+  const BLOCKED_CREATORS = DB.load('fr_ncf_creators', ['Suggested for you'], true);
+  const ALLOWED_CREATORS = DB.load('fr_ncf_allowed', ['Meta'], true);
+  const GENRE_DATA = DB.load('fr_ncf_genres', {});
 
   // --- Data Mapping for DOM Fallback (v0.5.9) ---
   // Store creator and metadata info from network interception to use when DOM scraping fails
   const CREATOR_DATA_MAP = new Map(); // video_id -> creator_name
   const METADATA_MAP = new Map();     // video_id -> combined_metadata_text
 
-  const SESSION_WHITELISTED_IDS = new Set(); // Reels user manually unblocked
-  
-  // --- SESSION REEL REGISTRY (v0.6.0) ---
-  // Volatile session list of the last 200 reels seen. 
-  // Ensures blocked reels retain their identity on scroll-back.
-  const SESSION_REEL_REGISTRY = new Map(); // id -> { name, isBlocked, timestamp }
-  const MAX_REGISTRY_SIZE = 500; // v1.1.4: Expanded to track more reels before purging
+  const SESSION_WHITELISTED_IDS = new Set();
+  const SESSION_REEL_REGISTRY = new Map();
+  const MAX_REGISTRY_SIZE = 500;
 
-  // Optimized Registry Management (v1.1.4 Token-Shaving Edition)
    /*
    * ARCHITECTURAL RULE: Do NOT remove L() logging calls. 
    * They are required for HUD Activity Log synchronization.
@@ -338,8 +304,8 @@
   };
 
   // Persistent stats and settings
-  const PERSISTENT_STATS = loadObj('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0 });
-  const SETTINGS = loadObj('fr_ncf_settings', { 
+  const PERSISTENT_STATS = DB.load('fr_ncf_stats_persistent', { requests: 0, total: 0, blocked: 0 });
+  const SETTINGS = DB.load('fr_ncf_settings', { 
     hideCounts: false, 
     hideCurr: false, 
     hideLast: false, 
@@ -355,18 +321,16 @@
   });
 
   const saveFilters = () => {
-    saveSet('fr_ncf_creators', BLOCKED_CREATORS);
-    saveSet('fr_ncf_meta_tags', META_TEXT_TAGS);
-    saveObj('fr_ncf_genres', GENRE_DATA);
-    log('Filters saved to script storage.');
+    DB.save('fr_ncf_creators', BLOCKED_CREATORS);
+    DB.save('fr_ncf_meta_tags', META_TEXT_TAGS);
+    DB.save('fr_ncf_genres', GENRE_DATA);
   };
 
-  // Debounced saving to prevent storage I/O loops
-  let statsTimeout, settingsTimeout;
+  let statsTimeout;
   const saveStats = () => {
     clearTimeout(statsTimeout);
     statsTimeout = setTimeout(() => {
-      saveObj('fr_ncf_stats_persistent', { 
+      DB.save('fr_ncf_stats_persistent', { 
         requests: STATS.requests, 
         total: STATS.total, 
         blocked: STATS.blocked, 
@@ -374,10 +338,7 @@
       });
     }, 2000);
   };
-  const saveSettings = () => {
-    clearTimeout(settingsTimeout);
-    settingsTimeout = setTimeout(() => saveObj('fr_ncf_settings', SETTINGS), 2000);
-  };
+  const saveSettings = () => DB.save('fr_ncf_settings', SETTINGS);
 
   // --- Performance Optimization: Debounced updateUI ---
   let updateUITimeout;
@@ -489,23 +450,22 @@
     };
   })();
 
-  // --- Performance Optimization: Creator Cache (v0.6.0: ID-Aware) ---
+  // Optimized Identity Engine: Merged Cache & DOM lookup
   let cachedCreator = null;
   let lastCachedId = null;
   const getCachedCreator = () => {
-    const currentId = STATS.currentReelId;
-
-    // Invalidate if ID changed or is null
-    if (!currentId || lastCachedId !== currentId) {
-      cachedCreator = null;
+    const id = STATS.currentReelId;
+    if (!id || lastCachedId !== id) { cachedCreator = null; lastCachedId = id; STATS.authorRetryCount = 0; }
+    // v1.1.8: Never cache "Searching..." - force re-lookup until a valid identity is found
+    if (!cachedCreator || cachedCreator === 'Searching...') {
+      const active = getActiveReel();
+      const rid = getReelId(active) || id;
+      const reg = rid ? SESSION_REEL_REGISTRY.get(rid) : null;
+      const regName = (reg?.name && !['Unknown', 'Searching...', 'none'].includes(reg.name)) ? reg.name : null;
+      const raw = (active?.getAttribute?.('data-ncf-creator')) || getReelAuthor(active) || regName || CREATOR_DATA_MAP.get(rid) || STATS.alternateCreator;
+      if (raw && !['Unknown', 'Searching...', 'none'].includes(raw)) { cachedCreator = raw; updateReelRegistry(rid, raw); UI.dirty('main'); }
+      else { cachedCreator = 'Searching...'; }
     }
-
-    if (!cachedCreator) {
-      cachedCreator = getCurrentCreatorFromDOM();
-      lastCachedId = currentId;
-    }
-    // Note: Do NOT update STATS.activeCreatorName here to avoid conflicts with transition logic
-    // STATS.activeCreatorName is only updated during proper reel transitions in checkAndEnforceSkip()
     return cachedCreator;
   };
 
@@ -1210,15 +1170,10 @@
     const statPrefix = entry?.statNum ? `[#${entry.statNum}] ` : '';
 
     const logMsg = `${statPrefix}BLOCKED: ${name} (${reason})`;
+    if (name && !['Unknown', 'none', 'Searching...'].includes(name)) STATS.lastBlockedCreator = name;
     STATS.log.unshift(logMsg);
     if (STATS.log.length > 5) STATS.log.pop();
-
-    // v0.7.8: Update lastBlockedCreator globally for the HUD LAST: field
-    if (name && !['Unknown', 'none', 'Searching...'].includes(name)) STATS.lastBlockedCreator = name;
-    
-    setUIDirty('main');
-    setUIDirty('console');
-    updateUI();
+    UI.sync();
   };
 
   /**
@@ -1391,26 +1346,31 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const getReelAuthor = (node) => {
     if (!node) return null;
 
-    // 1. ARIA Check: "Reel by [Name]" or "Video by [Name]"
-    const ariaEl = node.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"]');
+    // 1. Expanded ARIA & Header Scraping
+    const ariaEl = node.querySelector('[aria-label*=" by "], [aria-label*="from "]');
     if (ariaEl) {
-      let name = ariaEl.getAttribute('aria-label').replace(/^(Reel|Video) by\s+/i, '');
-      name = name.split('•')[0].split(' on Instagram')[0].trim();
-      if (name) return name;
+      const label = ariaEl.getAttribute('aria-label');
+      const match = label.match(/(?:Reel|Video|Post)\s+by\s+([^•|]+)/i) || label.match(/from\s+([^•|]+)/i);
+      if (match?.[1]) {
+        const cleaned = match[1].split(' on Instagram')[0].trim();
+        if (cleaned && cleaned.length > 1) return cleaned;
+      }
     }
 
-    // 2 & 3. Anchor Traversal & Attribute Stability (Groups/Pages/Users)
-    const links = Array.from(node.querySelectorAll('a'));
+    // 2. High-Stability Link Analysis (Targeting the author profile link)
+    // Subsequent reels usually contain the author name in the first meaningful link 
+    // near the top of the article container.
+    const links = Array.from(node.querySelectorAll('a[role="link"], a[href*="/user/"], a[href*="/reels/"]'));
     for (const link of links) {
-      const text = (link.innerText || link.textContent || '').trim();
+      const text = (link.textContent || '').trim();
       const href = link.getAttribute('href') || '';
       const hasHovercard = link.hasAttribute('data-hovercard');
 
       // Filter out generic UI noise
-      if (!text || text.length < 2 || ['Follow', 'Following','Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
+      if (!text || text.length < 2 || /^(Follow|Following|Suggested|Sponsored|Profile|Log In|Reels|Home|Video)$/i.test(text)) continue;
 
       // Check for Group, User, Page or Hovercard (Stable Attributes)
-      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com'].some(p => href.includes(p))) {
+      if (hasHovercard || /\/(groups|user|pages|reels)\/|profile\.php|instagram\.com/.test(href)) {
         // Handle "Name · Posted in Group", "Name shared a video", or "Name • Instagram"
         let cleaned = text.split('·')[0].split('•')[0];
         cleaned = cleaned.split('Posted in')[0];
@@ -1422,81 +1382,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     return null;
   };
 
-  /**
-   * Scrapes the DOM to find the creator name of the currently visible Reel.
-   * Utilizes registry for persistent identification.
-   */
-  const getCurrentCreatorFromDOM = () => {
-    const activeReel = getActiveReel();
-    if (!activeReel) return null;
-    
-    // v0.6.1: Aggressive identity recovery. Use the observer's current ID if DOM-scraping fails.
-    // This ensures CURR identity persists even after a reel is blocked and media is removed.
-    const id = getReelId(activeReel) || STATS.currentReelId;
-    
-    // Prefer preserved attributes set by the placeholder/registry when DOM is stripped
-    let name = activeReel.getAttribute && activeReel.getAttribute('data-ncf-creator');
-    if (!name) name = getReelAuthor(activeReel);
-
-    // PERSISTENCE: Save discovered name to registry
-    if (name && id) {
-      updateReelRegistry(id, name);
-    } 
-    
-    // PERSISTENCE: Recover from registry if DOM is stripped (blocked state)
-    if (!name && id && SESSION_REEL_REGISTRY.has(id)) {
-      name = SESSION_REEL_REGISTRY.get(id).name;
-    }
-
-    // PERSISTENCE: Fallback to network map
-    if (!name && id && CREATOR_DATA_MAP.has(id)) {
-      name = CREATOR_DATA_MAP.get(id);
-      updateReelRegistry(id, name);
-    }
-    
-    // v0.8.17: Recovery via alternate metadata (Source 3 "Following [Name]")
-    if (!name && STATS.alternateCreator) name = STATS.alternateCreator;
-
-    return name;
-  };
-
-  // Create/Update the on-screen debug indicator
-  // UI dirty flags for selective rendering (future use). Defaults to full render.
-  STATS.uiDirty = STATS.uiDirty || { main: false, manager: false, console: false };
-
-  const setUIDirty = (section) => {
-    if (!STATS.uiDirty) STATS.uiDirty = { main: false, manager: false, console: false };
-    if (section && STATS.uiDirty.hasOwnProperty(section)) STATS.uiDirty[section] = true;
-  };
-
-  const clearUIDirty = (section) => {
-    if (!STATS.uiDirty) return;
-    if (!section) STATS.uiDirty = { main: false, manager: false, console: false };
-    else if (STATS.uiDirty.hasOwnProperty(section)) STATS.uiDirty[section] = false;
-  };
-
-  // Optimized Orchestrator: Selective redraw based on dirty flags
+  // UI Orchestrator
+  STATS.uiDirty = { main: false, manager: false, console: false };
   const updateUI = (force = false) => {
-    if (force) {
-      renderMainHUD();
-      renderSecondaryHUD();
-      renderConsoleHUD();
-      clearUIDirty();
-      return;
-    }
-
-    if (STATS.uiDirty.main) {
-      renderMainHUD();
-      clearUIDirty('main');
-    }
-    if (STATS.uiDirty.manager) {
-      renderSecondaryHUD();
-      clearUIDirty('manager');
-    }
-    if (STATS.uiDirty.console) {
-      renderConsoleHUD();
-      clearUIDirty('console');
-    }
+    if (force) { renderMainHUD(); renderSecondaryHUD(); renderConsoleHUD(); return UI.dirty(null, false); }
+    if (STATS.uiDirty.main) { renderMainHUD(); UI.dirty('main', false); }
+    if (STATS.uiDirty.manager) { renderSecondaryHUD(); UI.dirty('manager', false); }
+    if (STATS.uiDirty.console) { renderConsoleHUD(); UI.dirty('console', false); }
   };
 
   // Compatibility wrapper for full refreshes
@@ -1507,13 +1399,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   /**
    * Component: Main HUD (Identity, Genres, Activity Log)
    */
-  const renderMainHUD = () => {
-    // v0.8.4 Fix: Prioritize Registry for CURR display to avoid blindness on blocked reels
-    const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
-    const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
-
+  const renderMainHUD = (currentCreator = (STATS.isSkipping ? null : getCachedCreator())) => {
     let ui = document.getElementById('fr-ncf-overlay');
-
     if (!ui) {
       ui = document.createElement('div');
       ui.id = 'fr-ncf-overlay';
@@ -1525,118 +1412,82 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         const target = e.target.closest('button');
         if (!target) return;
         
-        if (target.id === 'fr-btn-menu-toggle') {
-          STATS.isOptionsOpen = !STATS.isOptionsOpen;
-          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isConsoleOpen = false; setUIDirty('console'); }
-          setUIDirty('main'); updateUI();
-        } else if (target.id === 'fr-btn-manage-prefixes') {
-          STATS.managingMetaTags = !STATS.managingMetaTags;
-          if (STATS.managingMetaTags) { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; setUIDirty('console'); }
-          setUIDirty('main'); updateUI();
-        } else if (target.id === 'fr-btn-minimize') {
-          STATS.isMinimized = !STATS.isMinimized;
-          setUIDirty('main'); updateUI();
-        } else if (target.id === 'fr-btn-console') {
-          STATS.isConsoleOpen = !STATS.isConsoleOpen;
-          if (STATS.isConsoleOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isOptionsOpen = false; }
-          setUIDirty('main'); setUIDirty('console'); updateUI();
+        const tid = target.id;
+        if (tid === 'fr-btn-menu-toggle' || tid === 'fr-btn-manage-prefixes' || tid === 'fr-btn-console') {
+          if (tid === 'fr-btn-menu-toggle') STATS.isOptionsOpen = !STATS.isOptionsOpen;
+          else if (tid === 'fr-btn-manage-prefixes') STATS.managingMetaTags = !STATS.managingMetaTags;
+          else STATS.isConsoleOpen = !STATS.isConsoleOpen;
+          
+          if (STATS.isOptionsOpen || STATS.managingMetaTags || STATS.isConsoleOpen) {
+            STATS.managingGenre = null; 
+            if (tid !== 'fr-btn-menu-toggle') STATS.isOptionsOpen = false;
+            if (tid !== 'fr-btn-manage-prefixes') STATS.managingMetaTags = false;
+            if (tid !== 'fr-btn-console') STATS.isConsoleOpen = false;
+          }
+          UI.sync();
+        } else if (tid === 'fr-btn-minimize') {
+          STATS.isMinimized = !STATS.isMinimized; UI.sync();          
         } else if (target.id === 'fr-btn-block-user') {
-          const currentCreator = getCurrentCreatorFromDOM();
-          if (currentCreator && confirm(`Block creator: "${currentCreator}"?`)) {
-            BLOCKED_CREATORS.add(currentCreator);
+          const cur = getCachedCreator();
+          if (cur && confirm(`Block creator: "${cur}"?`)) {
+            BLOCKED_CREATORS.add(cur);
             saveFilters();
-            if (!SETTINGS.hideCounts) {
-              STATS.blocked++;
-              saveStats();
-            }
-            STATS.lastBlockedCreator = currentCreator;
-        setUIDirty('main');
-            // Force override locks for manual action
-            STATS.isSkipping = false;
-            lastSkippedId = null;
-            cachedCreator = null;
+            if (!SETTINGS.hideCounts) STATS.blocked++;
+            STATS.lastBlockedCreator = cur;
+            STATS.isSkipping = false; lastSkippedId = null; cachedCreator = null;
+            UI.dirty('main'); saveStats();
             updateUI(true);
             
-            // Find the active video to pass to the skip function
             const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video')).find(v => {
               const rect = v.getBoundingClientRect();
               return rect.top >= -100 && rect.top < (win.innerHeight / 2);
             });
-            if (STATS.currentReelId) {
-              BANNED_VIDEO_IDS.add(STATS.currentReelId);
-              evaluateSkipGate(true); // Force evaluation on manual click
-            } else { skipToNextReel(activeVideo); }
-          } else if (!currentCreator) {
+            if (STATS.currentReelId) { BANNED_VIDEO_IDS.add(STATS.currentReelId); evaluateSkipGate(true); } 
+            else { skipToNextReel(activeVideo); }
+          } else if (!cur) {
             flashError('No creator detected!');
           }
-        } else if (target.id === 'fr-btn-genre-sort') {
-          SETTINGS.genreSortMode = ((SETTINGS.genreSortMode || 0) + 1) % 3;
-          saveSettings(); setUIDirty('main'); updateUI();
-        } else if (target.id === 'fr-btn-genre-dense') {
-          SETTINGS.genreDenseMode = !SETTINGS.genreDenseMode;
-          saveSettings(); setUIDirty('main'); updateUI();
+        } else if (tid === 'fr-btn-genre-sort') {
+          SETTINGS.genreSortMode = ((SETTINGS.genreSortMode || 0) + 1) % 3; UI.sync();
+        } else if (tid === 'fr-btn-genre-dense') {
+          SETTINGS.genreDenseMode = !SETTINGS.genreDenseMode; UI.sync();
         } else if (target.classList.contains('fr-genre-tag')) {
-          console.log('[FR-NCF] Genre tag clicked:', target.getAttribute('data-name'));
-          const currentCreator = getCurrentCreatorFromDOM();
-          // Toggle Logic: Add if missing, remove if present
+          const cur = getCachedCreator();
           const gName = target.getAttribute('data-name');
-          if (currentCreator) {
-            const index = GENRE_DATA[gName].creators.indexOf(currentCreator);
+          if (cur) {
+            const index = GENRE_DATA[gName].creators.indexOf(cur); 
             // Color Toggling: If exists, remove. If not, add.
             if (index > -1) {
               GENRE_DATA[gName].creators.splice(index, 1);
-              console.log(`[FR-NCF] Removed ${currentCreator} from genre ${gName}`);
             } else {
-              GENRE_DATA[gName].creators.push(currentCreator);
+              GENRE_DATA[gName].creators.push(cur);
               console.log(`[FR-NCF] Added ${currentCreator} to genre ${gName}, blocked=${GENRE_DATA[gName].blocked}`);
               if (GENRE_DATA[gName].blocked) {
-                console.log('[FR-NCF] Genre is blocked - initiating flash and skip sequence');
-                // CRITICAL: Set lock IMMEDIATELY to prevent IntersectionObserver firing for next reel
-                // while flash is playing. This prevents double-skips.
                 STATS.isSkipping = true;
                 SESSION_HANDLED_IDS.add(STATS.currentReelId);
-                
                 if (STATS.currentReelId) BANNED_VIDEO_IDS.add(STATS.currentReelId);
-                
-                addToLog(currentCreator, 'Genre');
-                STATS.lastBlockedCreator = currentCreator;
-                
+                addToLog(cur, 'Genre');
+                STATS.lastBlockedCreator = cur;                
                 const targetIdAtClick = STATS.currentReelId;
-                // Start animation sequence and flash the button
                 AnimationSequencer.startAnimation();
-                console.log('[FR-NCF] About to call flashGenreButton with element:', target);
-                flashGenreButton(target); 
-                setUIDirty('main'); updateUI(); // Trigger animation render
-                
-                // Track that we're blocking this reel so we don't re-skip if user scrolls back
-                if (STATS.currentReelId) {
-                  addToRecentSkips(STATS.currentReelId);
-                }
-                
-                // Queue skip action to execute after animation completes
+                flashGenreButton(target);
+                if (STATS.currentReelId) addToRecentSkips(STATS.currentReelId);
                 const skipAction = () => {
-                  console.log('[FR-NCF] Animation sequence complete - initiating skip');
-                  // Get fresh activeVideo reference at skip time (not stale from click time)
-                  const main = document.querySelector('div[role="main"]');
-                  const currentActiveVideo = main?.querySelector('video');
-                  
-                  if (currentActiveVideo) {
-                    skipToNextReel(currentActiveVideo, true, targetIdAtClick); // Force skip with identity tether
-                  }
+                  const mainDiv = document.querySelector('div[role="main"]');
+                  const vid = mainDiv?.querySelector('video');
+                  if (vid) skipToNextReel(vid, true, targetIdAtClick);
                 };
-                
                 AnimationSequencer.queueSkipAction(skipAction);
-              } else { setUIDirty('main'); }
+              } else { UI.dirty('main'); }
             }
-            saveFilters();
-            updateUI();
-          } else if (!currentCreator) {
+            saveFilters(); updateUI();
+          } else if (!cur) {
             flashError('No creator detected!');
           }
         } else if (target.classList.contains('fr-genre-toggle')) {
           const gName = target.getAttribute('data-name');
-          GENRE_DATA[gName].blocked = !GENRE_DATA[gName].blocked;
-          saveFilters(); setUIDirty('main'); updateUI();
+          GENRE_DATA[gName].blocked = !GENRE_DATA[gName].blocked; 
+          saveFilters(); UI.sync();
         }
       };
 
@@ -1806,9 +1657,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         ${STATS.log.map(entry => `<div class="fr-log-entry">${entry}</div>`).join('')}
       </div></div>`;
 
-    if (STATS.isOptionsOpen || STATS.managingGenre || STATS.managingMetaTags) setUIDirty('manager');
-    if (STATS.isConsoleOpen) setUIDirty('console');
-  };
+    if (STATS.isOptionsOpen || STATS.managingGenre || STATS.managingMetaTags) UI.dirty('manager');
+    if (STATS.isConsoleOpen) UI.dirty('console');
+  }; 
 
   /**
    * Component: Secondary HUD (Options/Manager)
@@ -1837,31 +1688,31 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
           if (target.id === 'fr-manager-close') {
             STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingMetaTags = false;
-            setUIDirty('main'); updateUI();
+            UI.sync();
           } else if (target.classList.contains('fr-manager-remove')) {
             const nameToRemove = target.getAttribute('data-name');
             GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
             cachedCreator = null;
-            saveFilters(); setUIDirty('manager'); setUIDirty('main'); updateUI();
+            saveFilters(); UI.dirty('manager'); UI.sync();
           } else if (target.classList.contains('fr-meta-tag-remove')) {
             const tag = target.getAttribute('data-tag');
             META_TEXT_TAGS.delete(tag);
-            saveFilters(); setUIDirty('manager'); updateUI();
+            saveFilters(); UI.dirty('manager'); updateUI();
           } else if (target.id === 'fr-btn-add-meta-tag') {
             const tag = prompt('Add Meta Text Tag (e.g. "May be"):');
             if (tag) {
-              META_TEXT_TAGS.add(tag); saveFilters(); setUIDirty('manager'); updateUI();
+              META_TEXT_TAGS.add(tag); saveFilters(); UI.dirty('manager'); updateUI();
             }
           } else if (target.id === 'fr-set-hide-counts') {
-            SETTINGS.hideCounts = !SETTINGS.hideCounts; saveSettings(); setUIDirty('main'); updateUI();
+            SETTINGS.hideCounts = !SETTINGS.hideCounts; UI.sync();
           } else if (target.id === 'fr-set-hide-curr') {
-            SETTINGS.hideCurr = !SETTINGS.hideCurr; saveSettings(); setUIDirty('main'); updateUI();
+            SETTINGS.hideCurr = !SETTINGS.hideCurr; UI.sync();
           } else if (target.id === 'fr-set-hide-last') {
-            SETTINGS.hideLast = !SETTINGS.hideLast; saveSettings(); setUIDirty('main'); updateUI();
+            SETTINGS.hideLast = !SETTINGS.hideLast; UI.sync();
           } else if (target.id === 'fr-btn-new-genre') {
             const name = prompt('New Genre Name:');
             if (name && !GENRE_DATA[name]) {
-              GENRE_DATA[name] = { blocked: false, creators: [] }; saveFilters(); setUIDirty('main'); setUIDirty('manager'); updateUI();
+              GENRE_DATA[name] = { blocked: false, creators: [] }; saveFilters(); UI.dirty('manager'); UI.sync();
             }
           } else if (target.id === 'fr-btn-export') {
             const config = {
@@ -1958,19 +1809,14 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           const target = e.target.closest('button') || e.target.closest('.fr-option-row');
           if (target) {
             e.stopPropagation();
-            if (target.id === 'fr-console-close') {
-              STATS.isConsoleOpen = false;
-              setUIDirty('main'); updateUI();
-            } else if (target.id === 'fr-console-clear') {
+            if (target.id === 'fr-console-close') { STATS.isConsoleOpen = false; UI.dirty('main'); updateUI(); }
+            else if (target.id === 'fr-console-clear') {
               if (STATS.consoleMode === 'text') STATS.discoveredTextStream = [];
-              else if (STATS.consoleMode === 'reelid') STATS.reelIdLogs = [];
-              else STATS.consoleLogs = [];
-              setUIDirty('console'); updateUI();
+              else STATS.consoleMode === 'reelid' ? STATS.reelIdLogs = [] : STATS.consoleLogs = [];
+              UI.dirty('console'); updateUI();
             } else if (target.id === 'fr-console-mode-toggle') {
-              if (STATS.consoleMode === 'logs') STATS.consoleMode = 'text';
-              else if (STATS.consoleMode === 'text') STATS.consoleMode = 'reelid';
-              else STATS.consoleMode = 'logs';
-              setUIDirty('console'); updateUI();
+              STATS.consoleMode = STATS.consoleMode === 'logs' ? 'text' : (STATS.consoleMode === 'text' ? 'reelid' : 'logs');
+              UI.dirty('console'); updateUI();
             }
           } else if (e.target.id === 'fr-console-header-ui' || e.target.closest('#fr-console-header-ui')) {
             isDraggingConsole = true;
@@ -2083,7 +1929,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       maintainMapSize(CREATOR_DATA_MAP);
       maintainMapSize(METADATA_MAP);
     }
-      setUIDirty('main');
+      UI.dirty('main'); saveStats();
 
     const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
     const isInBlockedGenre = creatorName && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
@@ -2114,7 +1960,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (shouldBlock) {
         if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
           BANNED_VIDEO_IDS.add(videoId);
-        if (!SETTINGS.hideCounts) { STATS.blocked++; saveStats(); }
+        if (!SETTINGS.hideCounts) STATS.blocked++;
           STATS.lastBlockedCreator = creatorName || 'Unknown';
           const reason = isMetaMatch ? 'Meta' : (isInBlockedGenre ? 'Genre' : 'Creator');
           addToLog(creatorName || 'Unknown', reason, 'network');
@@ -2152,9 +1998,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           return filteredData ? JSON.stringify(filteredData) : null;
         } catch (e) { return chunk; }
       }).filter(c => c !== null);
-
-      setUIDirty('main');
-      setUIDirty('console');
+      UI.dirty('main'); UI.dirty('console'); 
       updateUI();
       return prefix + filteredChunks.join('\n');
     } catch (err) {
@@ -2199,9 +2043,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!SETTINGS.hideCounts) {
         STATS.requests++;
         saveStats();
-        setUIDirty('main');
-      }
-      updateUI();
+    }
+    UI.sync();
+
 
       const response = await originalFetch(...args);
       
@@ -2272,8 +2116,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const reelId = getReelId(activeReel);
     const media = activeReel?.querySelector('video, audio');
 
-    // --- 0.7.8 Simplified Identity Tracking ---
-    const effectiveId = getEffectiveId(activeReel);
+    // --- 0.7.8 Robust Identity Handoff ---
+    const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
+    const physicalId = (reelId && reelId !== 'searching') ? reelId : null;
+    
+    // Prioritize physical presence then URL to solve identity blindness on lazy loads
+    const effectiveId = physicalId || (urlId || (activeReel ? 'searching' : 'none'));
 
     if (activeReel && effectiveId !== 'none' && effectiveId !== STATS.currentReelId) {
       // --- 0.7.9 Identity Handoff ---
@@ -2288,12 +2136,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       STATS.currentReelId = effectiveId;
       
       // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
-        const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
-        let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown')
-          ? registryEntry.name
-          : (CREATOR_DATA_MAP.get(effectiveId) || 'Searching...');
+      const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
+      let currentName = (registryEntry?.name && !['Unknown', 'Searching...'].includes(registryEntry.name)) 
+          ? registryEntry.name 
+          : (CREATOR_DATA_MAP.get(effectiveId) || (urlId ? CREATOR_DATA_MAP.get(urlId) : null) || 'Searching...');
       
-      // Only trust the DOM for the name if the physical card ID matches our effective identity
       if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId) {
           currentName = getReelAuthor(activeReel) || 'Searching...';
       }
@@ -2331,12 +2178,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         saveStats(); 
       }
       
-      setUIDirty('main');
+      UI.dirty('main');
       updateUI();
 
       // React Sync: Force follow-up scans to catch delayed DOM updates
-      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 300);
-      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 800); 
+      [300, 800].forEach(ms => setTimeout(() => { cachedCreator = null; UI.dirty('main'); updateUI(); }, ms));
     } else if (media && media.src && media.src !== STATS.currentVideoSrc) {
       // Backup Detection: Source change (handles same ID but different content if FB reuses nodes)
       STATS.currentVideoSrc = media.src;
@@ -2349,8 +2195,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
       updateReelRegistry(reelId, currentCreator); 
-      logReelState(reelId, currentCreator);
-      setUIDirty('main');
+      logReelState(reelId, currentCreator); UI.dirty('main');
       updateUI(); // Trigger redraw now that identity is confirmed
     }
 
@@ -2366,7 +2211,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       // Update registry with block status
       if (reelId) updateReelRegistry(reelId, currentCreator, true);
-      setUIDirty('main');
+      UI.dirty('main');
       
       if (isScrollingUp) {
         if (activeReel) {
@@ -2417,7 +2262,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     checkAndEnforceSkip();
     updateUI();
-    setUIDirty('console');
+    UI.dirty('console');
 
     // Throttle callbacks to max 4 per second
     setTimeout(() => { mutationThrottle = false; }, 250);
@@ -2540,14 +2385,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     // Run identity sync and skip enforcement every 250ms for high responsiveness
     if (now - lastCheckTime > 250) {
-      hookConsole(); 
-      hookFbt(); 
-      checkAndEnforceSkip(); // Heartbeat to sync UI/Logic with active card
-      lastCheckTime = now;
+      hookConsole(); hookFbt(); 
+      checkAndEnforceSkip(); lastCheckTime = now;
     }
     requestAnimationFrame(performCheck);
   };
   requestAnimationFrame(performCheck);
 
   console.log('[FR-NCF] Initialized.');
-})(); 
+})();
