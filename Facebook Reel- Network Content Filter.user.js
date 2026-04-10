@@ -1216,6 +1216,8 @@
     // v0.7.8: Update lastBlockedCreator globally for the HUD LAST: field
     if (name && !['Unknown', 'none', 'Searching...'].includes(name)) STATS.lastBlockedCreator = name;
     
+    setUIDirty('main');
+    setUIDirty('console');
     updateUI();
   };
 
@@ -1473,18 +1475,39 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     else if (STATS.uiDirty.hasOwnProperty(section)) STATS.uiDirty[section] = false;
   };
 
-  // Orchestrator: call full render when forced or when no selective flags are set.
+  // Optimized Orchestrator: Selective redraw based on dirty flags
   const updateUI = (force = false) => {
-    const anyDirty = STATS.uiDirty && Object.values(STATS.uiDirty).some(v => v === true);
-    if (!anyDirty || force) {
-      // Default: full render
-      return renderAllUI();
+    if (force) {
+      renderMainHUD();
+      renderSecondaryHUD();
+      renderConsoleHUD();
+      clearUIDirty();
+      return;
     }
-    // Selective rendering not yet wired: fallback to full render
-    return renderAllUI();
+
+    if (STATS.uiDirty.main) {
+      renderMainHUD();
+      clearUIDirty('main');
+    }
+    if (STATS.uiDirty.manager) {
+      renderSecondaryHUD();
+      clearUIDirty('manager');
+    }
+    if (STATS.uiDirty.console) {
+      renderConsoleHUD();
+      clearUIDirty('console');
+    }
   };
 
+  // Compatibility wrapper for full refreshes
   const renderAllUI = () => {
+    updateUI(true);
+  };
+
+  /**
+   * Component: Main HUD (Identity, Genres, Activity Log)
+   */
+  const renderMainHUD = () => {
     // v0.8.4 Fix: Prioritize Registry for CURR display to avoid blindness on blocked reels
     const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
     const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
@@ -1504,19 +1527,19 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         
         if (target.id === 'fr-btn-menu-toggle') {
           STATS.isOptionsOpen = !STATS.isOptionsOpen;
-          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isConsoleOpen = false; }
-          updateUI(true);
+          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isConsoleOpen = false; setUIDirty('console'); }
+          setUIDirty('main'); updateUI();
         } else if (target.id === 'fr-btn-manage-prefixes') {
           STATS.managingMetaTags = !STATS.managingMetaTags;
-          if (STATS.managingMetaTags) { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; }
-          updateUI(true);
+          if (STATS.managingMetaTags) { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; setUIDirty('console'); }
+          setUIDirty('main'); updateUI();
         } else if (target.id === 'fr-btn-minimize') {
           STATS.isMinimized = !STATS.isMinimized;
-          updateUI(true);
+          setUIDirty('main'); updateUI();
         } else if (target.id === 'fr-btn-console') {
           STATS.isConsoleOpen = !STATS.isConsoleOpen;
           if (STATS.isConsoleOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isOptionsOpen = false; }
-          updateUI(true);
+          setUIDirty('main'); setUIDirty('console'); updateUI();
         } else if (target.id === 'fr-btn-block-user') {
           const currentCreator = getCurrentCreatorFromDOM();
           if (currentCreator && confirm(`Block creator: "${currentCreator}"?`)) {
@@ -1527,7 +1550,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
               saveStats();
             }
             STATS.lastBlockedCreator = currentCreator;
-            
+        setUIDirty('main');
             // Force override locks for manual action
             STATS.isSkipping = false;
             lastSkippedId = null;
@@ -1548,12 +1571,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           }
         } else if (target.id === 'fr-btn-genre-sort') {
           SETTINGS.genreSortMode = ((SETTINGS.genreSortMode || 0) + 1) % 3;
-          saveSettings();
-          updateUI(true);
+          saveSettings(); setUIDirty('main'); updateUI();
         } else if (target.id === 'fr-btn-genre-dense') {
           SETTINGS.genreDenseMode = !SETTINGS.genreDenseMode;
-          saveSettings();
-          updateUI(true);
+          saveSettings(); setUIDirty('main'); updateUI();
         } else if (target.classList.contains('fr-genre-tag')) {
           console.log('[FR-NCF] Genre tag clicked:', target.getAttribute('data-name'));
           const currentCreator = getCurrentCreatorFromDOM();
@@ -1584,7 +1605,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                 // Start animation sequence and flash the button
                 AnimationSequencer.startAnimation();
                 console.log('[FR-NCF] About to call flashGenreButton with element:', target);
-                flashGenreButton(target);
+                flashGenreButton(target); 
+                setUIDirty('main'); updateUI(); // Trigger animation render
                 
                 // Track that we're blocking this reel so we don't re-skip if user scrolls back
                 if (STATS.currentReelId) {
@@ -1604,22 +1626,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                 };
                 
                 AnimationSequencer.queueSkipAction(skipAction);
-              }
+              } else { setUIDirty('main'); }
             }
             saveFilters();
-            // Don't update UI immediately if we're about to skip - let the skip complete first
-            // This prevents visual interruptions to the flash effect
-            if (!GENRE_DATA[gName]?.blocked) {
-              updateUI(true);
-            }
+            updateUI();
           } else if (!currentCreator) {
             flashError('No creator detected!');
           }
         } else if (target.classList.contains('fr-genre-toggle')) {
           const gName = target.getAttribute('data-name');
           GENRE_DATA[gName].blocked = !GENRE_DATA[gName].blocked;
-          saveFilters();
-          updateUI();
+          saveFilters(); setUIDirty('main'); updateUI();
         }
       };
 
@@ -1702,11 +1719,106 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       (document.body || win.document.documentElement).appendChild(ui);
     }
 
-    // Calculate current main HUD bounds for secondary HUD placement
-    const mainRect = ui.getBoundingClientRect();
+    ui.style.display = (win.location.href.includes('reel') ? 'block' : 'none');
+    ui.classList.toggle('minimized', STATS.isMinimized);
+    ui.classList.toggle('fr-genre-dense', SETTINGS.genreDenseMode);
 
-    // Secondary HUD: Genre Manager, Prefix Manager, or Options
+    if (STATS.isMinimized) {
+      const minStats = [];
+      if (!SETTINGS.hideCounts) minStats.push(`BLKD: ${STATS.blocked}`);
+      if (!SETTINGS.hideCurr) minStats.push(`CURR: ${currentCreator || 'None'}`);
+      ui.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong style="font-size:10px;">R.Filter ✔️</strong>
+          <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:14px; padding:0 5px;" title="Restore">□</button>
+        </div>
+        ${minStats.length > 0 ? `<div style="font-size:9px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${minStats.join(' | ')}</div>` : ''}`;
+      return;
+    }
+
+    const titleText = `R.Filter ${GM_info.script.version} ✔️`;
+    const statusIcons = (STATS.isLiked ? ' 👍' : '') + 
+                        (STATS.isVerified ? ' <span style="color:#2196F3; font-weight:bold;">[Verified]</span>' : '') + 
+                        (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
+
+    let displayCreator = currentCreator || (STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>');
+    if (STATS.isVerified) displayCreator += ` <span style="color:#2196F3; font-weight:bold;">✓</span>`;
+    if (STATS.isFollowing) displayCreator += ` <span style="color:#0f4; font-weight:bold;">~</span>`;
+
+    const prevEntry = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
+    const lastDisplay = (prevEntry && prevEntry.name && !['none', 'Searching...', 'Unknown'].includes(prevEntry.name)) 
+                        ? prevEntry.name : (STATS.lastBlockedCreator || 'None');
+
+    const genreKeys = Object.keys(GENRE_DATA);
+    if (SETTINGS.genreSortMode === 1) genreKeys.sort((a, b) => a.localeCompare(b));
+    else if (SETTINGS.genreSortMode === 2) genreKeys.sort((a, b) => b.localeCompare(a));
+
+    const displayMetaRaw = STATS.lastMetaContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
+    const displayMetaHtml = (displayMetaRaw === 'Searching...' || displayMetaRaw === 'None yet') ? displayMetaRaw : 
+      String(displayMetaRaw).replace(/&(?!amp;|lt;|gt;|quot;|#\d+;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/(#\w[\w-]*)/g, '<span style="color:#ff7a00;">$1</span>').replace(/\n/g, '<br>');
+
+    let genreHtml = `<div style="margin-top:2px; display:flex; align-items:center; gap:6px;" class="fr-genre-container">
+      <strong style="font-size:13px;">GENRES:</strong>
+      <button id="fr-btn-genre-sort" title="Toggle Sort" class="fr-btn-mini">${['OFF', 'A-Z', 'Z-A'][SETTINGS.genreSortMode || 0]}</button>
+      <button id="fr-btn-genre-dense" title="Toggle Density" class="fr-btn-mini">${SETTINGS.genreDenseMode ? 'LRG' : 'STD'}</button>
+    </div>`;
+
+    genreKeys.forEach(name => {
+      const g = GENRE_DATA[name];
+      const isMatch = currentCreator && g.creators.includes(currentCreator);
+      const isBlocked = g.blocked;
+      let tagClasses = ['fr-genre-tag'];
+      if (name === STATS.managingGenre) tagClasses.push('managing');
+      if (isMatch) tagClasses.push(isBlocked ? 'blocked' : 'match');
+      if (isBlocked) tagClasses.push('blocked');
+      if (name === STATS.animatingGenreName) tagClasses.push('fr-ncf-flash-blocked');
+
+      genreHtml += `
+        <div style="display:flex; align-items:center; margin-top:${SETTINGS.genreDenseMode ? '0' : '2px'};">
+          <button class="${tagClasses.join(' ')}" data-name="${name}" style="flex-grow:1;">+ ${name} (${g.creators.length})</button>
+          <button class="fr-genre-toggle ${isBlocked ? 'blocked' : 'fr-btn-main'}" data-name="${name}">${isBlocked ? 'BLOCKED' : 'BLOCK'}</button>
+        </div>`;
+    });
+
+    ui.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+        <strong>${titleText}</strong>
+        <div>
+          <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px;">_</button>
+          <button id="fr-btn-console" style="background:none; border:none; color:${STATS.isConsoleOpen ? '#ff0' : '#0f4'}; cursor:pointer; font-size:16px; padding:0 5px;">◆</button>
+          <button id="fr-btn-menu-toggle" style="background:none; border:none; color:${STATS.isOptionsOpen ? '#ff0' : '#0f4'}; cursor:pointer; font-size:16px; padding:0 5px;">☰</button>
+        </div>
+      </div>
+      ${SETTINGS.hideCounts ? '' : `<div id="fr-stats-container" class="fr-stats-container">REQS: ${STATS.requests} | SEEN: ${STATS.total} | BLKD: ${STATS.blocked}</div>`}
+      <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
+      ${SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${displayCreator}</span><br>`}
+      ${SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${lastDisplay}</span><br>`}
+      <div style="display:flex; align-items:center; gap:5px; margin-bottom:2px;">
+        <button id="fr-btn-block-user" class="fr-btn-danger">Block Current</button>
+        <div style="font-size:10px;">${statusIcons}</div>
+      </div>
+      <div class="fr-meta-section"><strong style="font-size:13px; color:#fff;">Meta:</strong> <button id="fr-btn-manage-prefixes" class="fr-btn-mini">Meta tags</button></div>
+      <div class="fr-meta-display">${displayMetaHtml}</div>
+      ${genreHtml}
+      <div class="fr-log-container"><div style="color:#aaa; font-weight:bold; font-size:10px;">ACTIVITY LOG:</div>
+      <div id="fr-log-entries" style="display:flex; flex-direction:column; gap:2px;">
+        ${STATS.log.map(entry => `<div class="fr-log-entry">${entry}</div>`).join('')}
+      </div></div>`;
+
+    if (STATS.isOptionsOpen || STATS.managingGenre || STATS.managingMetaTags) setUIDirty('manager');
+    if (STATS.isConsoleOpen) setUIDirty('console');
+  };
+
+  /**
+   * Component: Secondary HUD (Options/Manager)
+   */
+  const renderSecondaryHUD = () => {
     let manager = document.getElementById('fr-secondary-hud');
+    const mainHUD = document.getElementById('fr-ncf-overlay');
+    if (!mainHUD) return;
+    const mainRect = mainHUD.getBoundingClientRect();
+
     if (STATS.managingGenre || STATS.isOptionsOpen || STATS.managingMetaTags) {
       if (!manager) {
         manager = document.createElement('div');
@@ -1720,42 +1832,36 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                          e.target.closest('#fr-set-hide-counts') ||
                          e.target.closest('#fr-set-hide-curr') ||
                          e.target.closest('#fr-set-hide-last') ||
-                         e.target.closest('#fr-set-debug-mode'); // Removed trailing ||
+                         e.target.closest('#fr-set-debug-mode');
           if (!target) return;
 
           if (target.id === 'fr-manager-close') {
             STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingMetaTags = false;
-            updateUI(true);
+            setUIDirty('main'); updateUI();
           } else if (target.classList.contains('fr-manager-remove')) {
             const nameToRemove = target.getAttribute('data-name');
             GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
             cachedCreator = null;
-            saveFilters();
-            updateUI(true);
+            saveFilters(); setUIDirty('manager'); setUIDirty('main'); updateUI();
           } else if (target.classList.contains('fr-meta-tag-remove')) {
             const tag = target.getAttribute('data-tag');
             META_TEXT_TAGS.delete(tag);
-            saveFilters();
+            saveFilters(); setUIDirty('manager'); updateUI();
           } else if (target.id === 'fr-btn-add-meta-tag') {
             const tag = prompt('Add Meta Text Tag (e.g. "May be"):');
             if (tag) {
-              META_TEXT_TAGS.add(tag);
-              saveFilters();
+              META_TEXT_TAGS.add(tag); saveFilters(); setUIDirty('manager'); updateUI();
             }
           } else if (target.id === 'fr-set-hide-counts') {
-            SETTINGS.hideCounts = !SETTINGS.hideCounts;
-            saveSettings();
+            SETTINGS.hideCounts = !SETTINGS.hideCounts; saveSettings(); setUIDirty('main'); updateUI();
           } else if (target.id === 'fr-set-hide-curr') {
-            SETTINGS.hideCurr = !SETTINGS.hideCurr;
-            saveSettings();
+            SETTINGS.hideCurr = !SETTINGS.hideCurr; saveSettings(); setUIDirty('main'); updateUI();
           } else if (target.id === 'fr-set-hide-last') {
-            SETTINGS.hideLast = !SETTINGS.hideLast;
-            saveSettings();
+            SETTINGS.hideLast = !SETTINGS.hideLast; saveSettings(); setUIDirty('main'); updateUI();
           } else if (target.id === 'fr-btn-new-genre') {
             const name = prompt('New Genre Name:');
             if (name && !GENRE_DATA[name]) {
-              GENRE_DATA[name] = { blocked: false, creators: [] };
-              saveFilters();
+              GENRE_DATA[name] = { blocked: false, creators: [] }; saveFilters(); setUIDirty('main'); setUIDirty('manager'); updateUI();
             }
           } else if (target.id === 'fr-btn-export') {
             const config = {
@@ -1797,7 +1903,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             };
             fileInput.click();
           } else if (target.id === 'fr-btn-pattern-report') {
-            // NEW: Generate and download pattern discovery report (Phase 1)
             const patternReport = generatePatternReport();
             const blob = new Blob([patternReport], { type: 'text/plain' });
             const url = URL.createObjectURL(blob);
@@ -1808,92 +1913,39 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             URL.revokeObjectURL(url);
             flashError('Pattern report downloaded!');
           } else if (target.id === 'fr-set-debug-mode') {
-            // NEW: Toggle debug mode for enhanced Metadata pattern discovery logging
-            SETTINGS.debugMode = !SETTINGS.debugMode;
-            saveSettings();
+            SETTINGS.debugMode = !SETTINGS.debugMode; saveSettings();
             flashError(`Debug mode: ${SETTINGS.debugMode ? 'ON' : 'OFF'}`);
-          } // Removed the redundant closing brace here
-          updateUI(true);
+          }
         };
       }
 
       manager.style.left = (mainRect.right + 20) + 'px';
-      
-      // Fix for flashing/scrolling: Save scroll position before redraw
+      manager.classList.toggle('fr-genre-dense', SETTINGS.genreDenseMode);
       const savedScrollTop = manager.scrollTop;
 
       if (STATS.managingGenre) {
         const creators = GENRE_DATA[STATS.managingGenre]?.creators || [];
-        let listHtml = creators.map(c => `
-          <div class="fr-secondary-item">
-            <span>${c}</span>
-            <button class="fr-manager-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button>
-          </div>
-        `).join('');
-
-        manager.innerHTML = `
-          <div class="fr-secondary-header">
-            <strong style="color:#2196F3;">${STATS.managingGenre}</strong>
-            <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
-          </div>
-          ${listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>'}
-        `;
+        let listHtml = creators.map(c => `<div class="fr-secondary-item"><span>${c}</span><button class="fr-manager-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button></div>`).join('');
+        manager.innerHTML = `<div class="fr-secondary-header"><strong style="color:#2196F3;">${STATS.managingGenre}</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div>${listHtml || '<div style="color:gray; font-style:italic;">No creators tagged</div>'}`;
       } else if (STATS.managingMetaTags) {
-        const metaTagsHtml = [...META_TEXT_TAGS].map(t => `
-          <div class="fr-secondary-item">
-            <span style="font-size:9px; color:#fff;">${t}</span>
-            <button class="fr-meta-tag-remove fr-btn-main" data-tag="${t}" style="color:#ff4141; border-color:#411;">DEL</button>
-          </div>
-        `).join('');
-
-        manager.innerHTML = `
-          <div class="fr-secondary-header meta">
-            <strong style="color:#ffff00;">META TEXT TAGS</strong>
-            <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
-          </div>
-          <div style="max-height: 200px; overflow-y: auto; margin-bottom: 8px;">
-            ${metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>'}
-          </div>
-          <button id="fr-btn-add-meta-tag" class="fr-btn-main" style="width:100%;">+ Add Meta Tag</button>
-        `;
+        const metaTagsHtml = [...META_TEXT_TAGS].map(t => `<div class="fr-secondary-item"><span style="font-size:9px; color:#fff;">${t}</span><button class="fr-meta-tag-remove fr-btn-main" data-tag="${t}" style="color:#ff4141; border-color:#411;">DEL</button></div>`).join('');
+        manager.innerHTML = `<div class="fr-secondary-header meta"><strong style="color:#ffff00;">META TEXT TAGS</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div style="max-height: 200px; overflow-y: auto; margin-bottom: 8px;">${metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>'}</div><button id="fr-btn-add-meta-tag" class="fr-btn-main" style="width:100%;">+ Add Meta Tag</button>`;
       } else if (STATS.isOptionsOpen) {
-        manager.innerHTML = `
-          <div class="fr-secondary-header meta">
-            <strong style="color:#ffff00;">OPTIONS</strong>
-            <button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button>
-          </div>
-          <div class="fr-option-row" id="fr-set-hide-counts">
-            <input type="checkbox" ${SETTINGS.hideCounts ? 'checked' : ''}>
-            <span>?hide counts</span>
-          </div>
-          <div class="fr-option-row" id="fr-set-hide-curr">
-            <input type="checkbox" ${SETTINGS.hideCurr ? 'checked' : ''}>
-            <span>?hide current</span>
-          </div>
-          <div class="fr-option-row" id="fr-set-hide-last" style="margin-bottom:10px;">
-            <input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''}>
-            <span>?hide last</span>
-          </div>
-          <div class="fr-option-row" id="fr-set-debug-mode">
-            <input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''}>
-            <span>🔍 Debug Mode</span>
-          </div>
-          <div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;" class="fr-btn-column">
-             <button id="fr-btn-new-genre" class="fr-btn-main" style="width:100%;">+ New Genre</button>
-             <button id="fr-btn-export" class="fr-btn-main" style="width:100%;">Export JSON</button>
-             <button id="fr-btn-import" class="fr-btn-main" style="width:100%;">Import JSON</button>
-             <button id="fr-btn-pattern-report" class="fr-btn-main" style="width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button>
-          </div>
-        `;
+        manager.innerHTML = `<div class="fr-secondary-header meta"><strong style="color:#ffff00;">OPTIONS</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div class="fr-option-row" id="fr-set-hide-counts"><input type="checkbox" ${SETTINGS.hideCounts ? 'checked' : ''}><span>?hide counts</span></div><div class="fr-option-row" id="fr-set-hide-curr"><input type="checkbox" ${SETTINGS.hideCurr ? 'checked' : ''}><span>?hide current</span></div><div class="fr-option-row" id="fr-set-hide-last" style="margin-bottom:10px;"><input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''}><span>?hide last</span></div><div class="fr-option-row" id="fr-set-debug-mode"><input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''}><span>🔍 Debug Mode</span></div><div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;" class="fr-btn-column"><button id="fr-btn-new-genre" class="fr-btn-main" style="width:100%;">+ New Genre</button><button id="fr-btn-export" class="fr-btn-main" style="width:100%;">Export JSON</button><button id="fr-btn-import" class="fr-btn-main" style="width:100%;">Import JSON</button><button id="fr-btn-pattern-report" class="fr-btn-main" style="width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button></div>`;
       }
-      
-      // Restore scroll position after redraw
       manager.scrollTop = savedScrollTop;
     } else if (manager) {
       manager.remove();
     }
+  };
 
-    // Console HUD: Pattern Discovery & Debug Console (NEW - v0.4.2)
+  /**
+   * Component: Console HUD
+   */
+  const renderConsoleHUD = () => {
+    const mainHUD = document.getElementById('fr-ncf-overlay');
+    const mainRect = mainHUD?.getBoundingClientRect() || { right: 20 };
+
     let consoleHud = document.getElementById('fr-console-hud');
     if (STATS.isConsoleOpen) {
       if (!consoleHud) {
@@ -1908,19 +1960,19 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             e.stopPropagation();
             if (target.id === 'fr-console-close') {
               STATS.isConsoleOpen = false;
-              updateUI(true);
+              setUIDirty('main'); updateUI();
             } else if (target.id === 'fr-console-clear') {
               if (STATS.consoleMode === 'text') STATS.discoveredTextStream = [];
               else if (STATS.consoleMode === 'reelid') STATS.reelIdLogs = [];
               else STATS.consoleLogs = [];
-              updateUI(true);
+              setUIDirty('console'); updateUI();
             } else if (target.id === 'fr-console-mode-toggle') {
               if (STATS.consoleMode === 'logs') STATS.consoleMode = 'text';
               else if (STATS.consoleMode === 'text') STATS.consoleMode = 'reelid';
               else STATS.consoleMode = 'logs';
-              updateUI(true);
+              setUIDirty('console'); updateUI();
             }
-          } else if (e.target.closest('#fr-console-header-ui')) {
+          } else if (e.target.id === 'fr-console-header-ui' || e.target.closest('#fr-console-header-ui')) {
             isDraggingConsole = true;
             dragStartXConsole = e.clientX;
             dragStartYConsole = e.clientY;
@@ -1950,316 +2002,31 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       consoleHud.style.width = SETTINGS.consoleHudWidth || '450px';
       consoleHud.style.height = SETTINGS.consoleHudHeight || '500px';
 
-      // Initialize structure if not present
       if (!consoleHud.querySelector('#fr-console-scroll')) {
-        consoleHud.innerHTML = `
-          <div id="fr-console-header-ui" class="fr-console-header"></div>
-          <div id="fr-console-summary-ui"></div>
-          <div id="fr-meta-options-ctx-menu-container"></div>
-          <div id="fr-console-scroll"></div>
-          <div id="fr-console-resize-handle" class="fr-console-resize-handle"></div>
-        `;
+        consoleHud.innerHTML = `<div id="fr-console-header-ui" class="fr-console-header"></div><div id="fr-console-summary-ui"></div><div id="fr-meta-options-ctx-menu-container"></div><div id="fr-console-scroll"></div><div id="fr-console-resize-handle" class="fr-console-resize-handle"></div>`;
       }
-
-      // Add contextmenu listener for MetaSourceOptions label
-      consoleHud.oncontextmenu = (e) => {
-        if (e.target.id === 'fr-meta-options-label') {
-          e.preventDefault(); // Prevent default browser context menu
-
-          // Remove existing menu if any
-          const oldMenu = document.getElementById('fr-meta-options-ctx-menu');
-          if (oldMenu) oldMenu.remove();
-
-          const menu = document.createElement('div');
-          menu.id = 'fr-meta-options-ctx-menu';
-          menu.style.cssText = `
-            position: fixed;
-            background-color: #0a0a0a;
-            border: 1px solid #ff4141;
-            z-index: 2147483647;
-            display: flex;
-            flex-direction: column;
-            padding: 2px;
-            box-shadow: 2px 2px 5px rgba(0,0,0,0.8);
-            top: ${e.clientY}px;
-            left: ${e.clientX}px;
-            color: #e4e6eb;
-            font-family: monospace;
-            font-size: 11px;
-          `;
-
-          const metaSourceLabels = [
-            'Structural ARIA',
-            'Source/SVG/Img Alt',
-            'Data Attributes (Generic)',
-            'Date/Time Text (TreeWalker)',
-            'Nearby Human Descriptions'
-          ];
-
-          let menuHtml = '';
-          for (let i = 1; i <= 5; i++) {
-            const settingKey = `metaSource${i}Enabled`;
-            const isChecked = SETTINGS[settingKey];
-            menuHtml += `
-              <div class="fr-option-row fr-meta-ctx-item" data-source="${i}" style="margin-bottom:4px; padding:2px 5px; cursor:pointer; display:flex; align-items:center;">
-                <input type="checkbox" ${isChecked ? 'checked' : ''} style="pointer-events:none;">
-                <span style="color:#0f4; margin-left:8px;">${i}. ${metaSourceLabels[i-1]}</span>
-              </div>
-            `;
-          }
-          menu.innerHTML = menuHtml;
-
-          document.body.appendChild(menu);
-
-          // Attach click handlers to the new menu items
-          menu.querySelectorAll('.fr-meta-ctx-item').forEach(item => {
-            item.onmousedown = (ev) => {
-              if (ev.button !== 0) return; // Only left-click
-              ev.stopPropagation();
-
-              const sourceNum = item.getAttribute('data-source');
-              const settingKey = `metaSource${sourceNum}Enabled`;
-              SETTINGS[settingKey] = !SETTINGS[settingKey];
-              saveSettings();
-              flashError(`Meta Source ${sourceNum}: ${SETTINGS[settingKey] ? 'Enabled' : 'Disabled'}`);
-              updateUI(true); // Refresh UI to reflect changes (e.g., if debug mode is on)
-              menu.remove(); // Close menu after selection
-            };
-          });
-
-          // Close menu on click-away
-          const closer = (ev) => {
-            if (!menu.contains(ev.target) && ev.button === 0) { // Only left-click away
-              menu.remove();
-              window.removeEventListener('mousedown', closer);
-            }
-          };
-          window.addEventListener('mousedown', closer);
-        }
-      };
 
       const scrollArea = consoleHud.querySelector('#fr-console-scroll');
       const wasPinned = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 50;
 
-      // Update Header
-      consoleHud.querySelector('#fr-console-header-ui').innerHTML = `
-        <div style="display:flex; flex-direction:column; width:100%;">
-          <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
-            <strong style="color:#00ff41; font-size:10px;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong>
-            <div style="margin-right:40px; display:flex; gap:4px;">
-              <button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button>
-              <button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">Clr</button>
-              <button id="fr-console-close" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">X</button>
-            </div>
-          </div>
-          ${STATS.consoleMode === 'text' ? `<div id="fr-meta-options-label" style="color:#00ff41; cursor:context-menu; font-size:9px; border-top:1px solid #222; margin-top:4px; padding-top:2px; text-align:right; margin-right:40px;">MetaSourceOptions (Right-Click)</div>` : ''}
-        </div>
-      `;
+      consoleHud.querySelector('#fr-console-header-ui').innerHTML = `<div style="display:flex; flex-direction:column; width:100%;"><div style="display:flex; justify-content:space-between; align-items:center; width:100%;"><strong style="color:#0f4; font-size:10px;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong><div style="margin-right:40px; display:flex; gap:4px;"><button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #0f4; color:#0f4; cursor:pointer; padding:2px 4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button><button id="fr-console-clear" style="background:#330; border:1px solid #0f4; color:#0f4; cursor:pointer; padding:2px 4px; font-size:9px;">Clr</button><button id="fr-console-close" style="background:#330; border:1px solid #0f4; color:#0f4; cursor:pointer; padding:2px 4px; font-size:9px;">X</button></div></div>${STATS.consoleMode === 'text' ? `<div id="fr-meta-options-label" style="color:#0f4; cursor:context-menu; font-size:9px; border-top:1px solid #222; margin-top:4px; padding-top:2px; text-align:right; margin-right:40px;">MetaSourceOptions</div>` : ''}</div>`;
+      consoleHud.querySelector('#fr-console-summary-ui').innerHTML = `<div class="fr-console-summary ${wasPinned ? '' : 'paused'}">${wasPinned ? 'Real-time updates active.' : 'Viewing history - Scroll to bottom to resume.'}<br>Stream: ${STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length)}/100</div>`;
 
-      // Update Summary
-      consoleHud.querySelector('#fr-console-summary-ui').innerHTML = `
-        <div class="fr-console-summary ${wasPinned ? '' : 'paused'}">
-          ${wasPinned ? 'Real-time updates active.' : 'Viewing history - Scroll to bottom to resume.'}<br>
-          Stream: ${STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length)}/100 | Mode: ${STATS.consoleMode}
-        </div>
-      `;
-
-      // Update Log Content only if at bottom (to prevent "dancing" while reading)
-      // v0.6.8: Ensure content updates if mode changed or count changed, regardless of "Waiting" state
       const logLength = STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length);
-      const lastCount = parseInt(scrollArea.getAttribute('data-last-count') || '0');
-
       if (wasPinned || scrollArea.innerHTML.includes('Waiting')) {
         let contentDisplay = '';
-        if (STATS.consoleMode === 'text') {
-          contentDisplay = STATS.discoveredTextStream.slice(-60).map(text => 
-            `<div class="fr-log-text-entry">${text}</div>`
-          ).join('') || '<div style="color:#666; padding:10px;">Waiting for human descriptions... (Right-click "MetaSourceOptions" above to configure)</div>';
-        } else if (STATS.consoleMode === 'reelid') {
-          contentDisplay = STATS.reelIdLogs.slice(-60).map(log => 
-            `<div class="fr-log-id-entry">${log}</div>`
-          ).join('') || '<div style="color:#666; padding:10px;">Waiting for ReelID transitions...</div>';
-        } else {
-          contentDisplay = STATS.consoleLogs.slice(-60).map(log => 
-            `<div class="fr-log-debug-entry">${log}</div>`
-          ).join('') || '<div style="color:#666; padding:10px;">No debug logs yet...</div>';
-        }
+        if (STATS.consoleMode === 'text') contentDisplay = STATS.discoveredTextStream.slice(-60).map(t => `<div class="fr-log-text-entry">${t}</div>`).join('') || '<div style="color:#666; padding:10px;">Waiting for text...</div>';
+        else if (STATS.consoleMode === 'reelid') contentDisplay = STATS.reelIdLogs.slice(-60).map(l => `<div class="fr-log-id-entry">${l}</div>`).join('') || '<div style="color:#666; padding:10px;">Waiting for ReelIDs...</div>';
+        else contentDisplay = STATS.consoleLogs.slice(-60).map(l => `<div class="fr-log-debug-entry">${l}</div>`).join('') || '<div style="color:#666; padding:10px;">No logs yet...</div>';
 
-        if (scrollArea.getAttribute('data-last-mode') !== STATS.consoleMode || lastCount !== logLength) {
-            scrollArea.innerHTML = contentDisplay;
-            scrollArea.scrollTop = scrollArea.scrollHeight;
-            scrollArea.setAttribute('data-last-mode', STATS.consoleMode);
-            scrollArea.setAttribute('data-last-count', logLength);
+        if (scrollArea.getAttribute('data-last-mode') !== STATS.consoleMode || scrollArea.getAttribute('data-last-count') !== String(logLength)) {
+          scrollArea.innerHTML = contentDisplay; scrollArea.scrollTop = scrollArea.scrollHeight;
+          scrollArea.setAttribute('data-last-mode', STATS.consoleMode); scrollArea.setAttribute('data-last-count', logLength);
         }
       }
     } else if (consoleHud) {
       consoleHud.remove();
     }
-
-    // Toggle classes for state-based styling
-    ui.classList.toggle('minimized', STATS.isMinimized);
-    ui.classList.toggle('fr-genre-dense', SETTINGS.genreDenseMode);
-    if (manager) manager.classList.toggle('fr-genre-dense', SETTINGS.genreDenseMode);
-    
-    const titleText = `R.Filter ${GM_info.script.version} ✔️`;
-
-    // Dynamic Search status for UI
-    const searchingHtml = STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>';
-    
-    // v1.1.4+: Status badges moved next to Block button
-    const statusIcons = (STATS.isLiked ? ' 👍' : '') + 
-                        (STATS.isVerified ? ' <span style="color:#2196F3; font-weight:bold;">[Verified]</span>' : '') + 
-                        (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
-
-    // SPEC SECTION 2: HUD Identity Layout & Symbols
-    let displayCreator = currentCreator || searchingHtml;
-    if (STATS.isVerified) {
-      displayCreator += ` <span style="color:#2196F3; font-weight:bold; cursor:help;" title="Verified">✓</span>`;
-    }
-    if (STATS.isFollowing) {
-      displayCreator += ` <span style="color:#0f4; font-weight:bold; cursor:help;" title="Following">~</span>`;
-    }
-
-    const currPart = SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${displayCreator}</span>`;
-    
-    // v0.7.9: Robust LAST display - Look up the previous reel in the registry and wait for a valid name.
-    const prevEntry = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
-    const lastDisplay = (prevEntry && prevEntry.name && !['none', 'Searching...', 'Unknown'].includes(prevEntry.name)) 
-                        ? prevEntry.name : (STATS.lastBlockedCreator || 'None');
-
-    const lastPart = SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${lastDisplay}</span>`;
-
-    let diagnosticLine = '';
-    if (currPart) diagnosticLine += currPart + '<br>';
-    if (lastPart) diagnosticLine += lastPart + '<br>';
-
-    if (STATS.isMinimized) {
-      const minStats = [];
-      if (!SETTINGS.hideCounts) minStats.push(`BLKD: ${STATS.blocked}`);
-      if (!SETTINGS.hideCurr) minStats.push(`CURR: ${currentCreator || 'None'}`);
-      
-      const minStatsHtml = minStats.length > 0 ? `<div style="font-size:9px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${minStats.join(' | ')}</div>` : '';
-
-      ui.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <strong style="font-size:10px;">${titleText}</strong>
-          <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:14px; padding:0 5px;" title="Restore">□</button>
-        </div>
-        ${minStatsHtml}`;
-    } else {
-    const genreKeys = Object.keys(GENRE_DATA);
-    if (SETTINGS.genreSortMode === 1) genreKeys.sort((a, b) => a.localeCompare(b));
-    else if (SETTINGS.genreSortMode === 2) genreKeys.sort((a, b) => b.localeCompare(a));
-
-    const sortLabels = ['OFF', 'A-Z', 'Z-A'];
-    const displayMetaRaw = STATS.lastMetaContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
-    // Color hashtags and preserve line breaks
-    const displayMetaHtml = (displayMetaRaw === 'Searching...' || displayMetaRaw === 'None yet')
-      ? displayMetaRaw
-      : (String(displayMetaRaw)
-          .replace(/&(?!amp;|lt;|gt;|quot;|#\d+;)/g, '&amp;')
-          .replace(/</g, '&lt;').replace(/>/g, '&gt;')
-          .replace(/(#\w[\w-]*)/g, '<span style="color:#ff7a00;">$1</span>')
-          .replace(/\n/g, '<br>')
-        );
-
-    const metaHtml = `
-      <div class="fr-meta-section">
-        <strong style="font-size:13px; color:#fff; flex-shrink:0;">Meta:</strong>
-        <button id="fr-btn-manage-prefixes" class="fr-btn-mini">Meta Text tags</button>
-      </div>
-      <div class="fr-meta-display">
-        ${displayMetaHtml}
-      </div>
-    `;
-    let genreHtml = `<div style="margin-top:2px; display:flex; align-items:center; gap:6px;" class="fr-genre-container">
-      <strong style="font-size:13px;">GENRES:</strong>
-      <button id="fr-btn-genre-sort" title="Toggle Sort" class="fr-btn-mini">${sortLabels[SETTINGS.genreSortMode || 0]}</button>
-      <button id="fr-btn-genre-dense" title="Toggle Density" class="fr-btn-mini">${SETTINGS.genreDenseMode ? 'LRG' : 'STD'}</button>
-    </div>`;
-
-    genreKeys.forEach(name => {
-      const g = GENRE_DATA[name];
-      const isManaging = name === STATS.managingGenre;
-      const isAnimating = name === STATS.animatingGenreName;
-      const isMatch = currentCreator && g.creators.includes(currentCreator);
-      const isBlocked = g.blocked;
-      const count = g.creators ? g.creators.length : 0;
-
-      let tagClasses = ['fr-genre-tag'];
-      if (isManaging) tagClasses.push('managing');
-      if (isMatch) tagClasses.push(isBlocked ? 'blocked' : 'match');
-      if (isBlocked) tagClasses.push('blocked');
-      if (isAnimating) tagClasses.push('fr-ncf-flash-blocked');
-
-      let toggleClasses = ['fr-genre-toggle'];
-      if (isBlocked) {
-        toggleClasses.push('fr-btn-danger'); // Red text/border
-        toggleClasses.push('blocked'); // Dark red background
-      } else {
-        toggleClasses.push('fr-btn-main'); // Green text/border, default background
-      }
-      if (isManaging) toggleClasses.push('managing');
-
-      genreHtml += `
-        <div style="display:flex; align-items:center; margin-top:${SETTINGS.genreDenseMode ? '0' : '2px'};">
-          <button class="${tagClasses.join(' ')}" data-name="${name}" title="Left-click: Tag creator | Right-click: Options" 
-            style="flex-grow:1;">
-            + ${name} (${count})
-          </button>
-          <button class="${toggleClasses.join(' ')}" data-name="${name}">
-            ${isBlocked ? 'BLOCKED' : 'BLOCK'}
-          </button>
-        </div>
-      `;
-    });
-
-
-
-    // v0.5.2: Fixed height log container to prevent HUD jitter
-    let logHtml = `
-      <div class="fr-log-container">
-        <div style="color:#aaa; font-weight:bold; margin-bottom:4px; font-size:10px;">ACTIVITY LOG:</div>
-        <div id="fr-log-entries" style="display:flex; flex-direction:column; gap:2px;">
-          ${STATS.log.map(entry => `
-            <div class="fr-log-entry">
-              ${entry}
-            </div>
-          `).join('')}
-        </div>
-      </div>`;
-    
-    const statsDisplay = SETTINGS.hideCounts ? '' : `
-      <div id="fr-stats-container" class="fr-stats-container" title="Right-click to reset counters">
-        REQS: ${STATS.requests} | SEEN: ${STATS.total} | BLKD: ${STATS.blocked}
-      </div>
-    `;
-
-    ui.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
-        <strong>${titleText}</strong>
-        <div>
-          <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Minimize">_</button>
-          <button id="fr-btn-console" style="background:none; border:none; color:${STATS.isConsoleOpen ? '#ffff00' : '#0f4'}; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Console">◆</button>
-          <button id="fr-btn-menu-toggle" style="background:none; border:none; color:${STATS.isOptionsOpen ? '#ffff00' : '#0f4'}; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Options">☰</button>
-        </div>
-      </div>
-
-      ${statsDisplay}
-      <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
-      ${diagnosticLine}
-      <div style="display:flex; align-items:center; gap:5px; margin-bottom:2px;">
-        <button id="fr-btn-block-user" class="fr-btn-danger">Block Current</button>
-        <div style="font-size:10px; white-space:nowrap;">${statusIcons}</div>
-      </div>
-      ${metaHtml}
-      ${genreHtml}
-      ${logHtml}
-    `;
-    }
-
-    // Toggle visibility based on whether we are on a Reels page
-    ui.style.display = (win.location.href.includes('reel') ? 'block' : 'none');
   };
 
   /**
@@ -2316,6 +2083,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       maintainMapSize(CREATOR_DATA_MAP);
       maintainMapSize(METADATA_MAP);
     }
+      setUIDirty('main');
 
     const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
     const isInBlockedGenre = creatorName && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
@@ -2346,7 +2114,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (shouldBlock) {
         if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
           BANNED_VIDEO_IDS.add(videoId);
-          if (!SETTINGS.hideCounts) { STATS.blocked++; saveStats(); }
+        if (!SETTINGS.hideCounts) { STATS.blocked++; saveStats(); }
           STATS.lastBlockedCreator = creatorName || 'Unknown';
           const reason = isMetaMatch ? 'Meta' : (isInBlockedGenre ? 'Genre' : 'Creator');
           addToLog(creatorName || 'Unknown', reason, 'network');
@@ -2382,11 +2150,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           const data = JSON.parse(chunk);
           const filteredData = processDataNode(data);
           return filteredData ? JSON.stringify(filteredData) : null;
-        } catch (e) {
-          return chunk;
-        }
+        } catch (e) { return chunk; }
       }).filter(c => c !== null);
 
+      setUIDirty('main');
+      setUIDirty('console');
       updateUI();
       return prefix + filteredChunks.join('\n');
     } catch (err) {
@@ -2431,6 +2199,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!SETTINGS.hideCounts) {
         STATS.requests++;
         saveStats();
+        setUIDirty('main');
       }
       updateUI();
 
@@ -2562,14 +2331,16 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         saveStats(); 
       }
       
+      setUIDirty('main');
       updateUI();
 
       // React Sync: Force follow-up scans to catch delayed DOM updates
-      setTimeout(() => { cachedCreator = null; updateUI(); }, 300);
-      setTimeout(() => { cachedCreator = null; updateUI(); }, 800); 
+      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 300);
+      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 800); 
     } else if (media && media.src && media.src !== STATS.currentVideoSrc) {
       // Backup Detection: Source change (handles same ID but different content if FB reuses nodes)
       STATS.currentVideoSrc = media.src;
+      setUIDirty('main');
       updateUI();
     }
 
@@ -2578,8 +2349,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
       updateReelRegistry(reelId, currentCreator); 
-      // Update logs if the name was previously unknown
       logReelState(reelId, currentCreator);
+      setUIDirty('main');
+      updateUI(); // Trigger redraw now that identity is confirmed
     }
 
     // --- PHASE 3: SKIP ENFORCEMENT (Gated) ---
@@ -2594,6 +2366,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
       // Update registry with block status
       if (reelId) updateReelRegistry(reelId, currentCreator, true);
+      setUIDirty('main');
       
       if (isScrollingUp) {
         if (activeReel) {
@@ -2621,6 +2394,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         if (!SETTINGS.hideCounts) {
           STATS.blocked++; 
           saveStats();
+          setUIDirty('main');
         }
         if (reelId) SESSION_HANDLED_IDS.add(reelId);
         
@@ -2643,6 +2417,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     checkAndEnforceSkip();
     updateUI();
+    setUIDirty('console');
 
     // Throttle callbacks to max 4 per second
     setTimeout(() => { mutationThrottle = false; }, 250);
@@ -2740,10 +2515,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const performCheck = () => {
     const now = Date.now();
 
-    // Periodically update metadata context outside of the UI loop for initial scan
-    // Subsequent scans for new elements are handled by lazyLoadObserver
-    // This ensures that the initial comprehensive scan happens, and then incremental scans take over.
-    // Only update if we haven't processed new elements recently via the observer.
+    // There is an initial scan then subsequent scans are handled by lazyLoadObserver 
+
     if (now - lastMetadataScan > 1000 && !STATS.isSkipping) {
       const activeReel = getActiveReel();
       if (activeReel) {
