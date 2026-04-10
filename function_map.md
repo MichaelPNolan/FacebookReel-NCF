@@ -9,6 +9,8 @@
 | `getCurrentCreatorFromDOM` | High-level wrapper that finds the current creator via DOM scraping, registry, or network maps. |
 | `getFBReelId` | Extracts a reel ID from global state, URL patterns, or page metadata. |
 | `getReelId` | Extracts a unique ID from a specific DOM node using multiple attribute fallbacks. |
+| `processDataNode` | Recursively parses GraphQL nodes to identify and nullify blocked content before it reaches the UI. |
+| `filterRawResponse` | Deconstructs raw GraphQL response strings to apply filtering logic to the payload. |
 
 ## GENERAL FUNCTIONS
 | Function | Description |
@@ -43,8 +45,6 @@
 | `getActiveReel` | Locates the reel container element currently centered in the user's viewport. |
 | `getReelAuthor` | Scrapes the creator's name from a reel container via ARIA labels and links. |
 | `updateUI` | The main rendering engine for the HUD, including context menus, genre management, and mobile console HUD logic. |
-| `processDataNode` | Recursively parses GraphQL nodes to identify and nullify blocked content before it reaches the UI. |
-| `filterRawResponse` | Deconstructs raw GraphQL response strings to apply filtering logic to the payload. |
 | `interceptFetch` | Hooks the Fetch API to intercept and filter GraphQL-based reel content. |
 | `checkAndEnforceSkip` | The primary heartbeat function syncing identity and enforcing block rules. |
 | `attachObservers` | Sets up MutationObservers on the main feed to detect structural and attribute changes. |
