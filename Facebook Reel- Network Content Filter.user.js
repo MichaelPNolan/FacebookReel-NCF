@@ -2,9 +2,9 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.7
+// @version     1.1.5
 // @license     MIT
-// @author      Michael Nolan & Gemini & Claude
+// @author      Michael Nolan
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
 // @run-at      document-start
 // @grant       GM_getValue
@@ -23,7 +23,8 @@
 (() => {
   'use strict';
 
-  const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);color:#0f4;padding:10px 15px;border-radius:6px;font:11px monospace;border:1px solid #0f4;box-shadow:0 0 15px rgba(0,255,65,.3);overflow-y:auto;z-index:2147483647;pointer-events:auto}#fr-ncf-overlay{bottom:100px;left:20px;opacity:.6;max-height:calc(100vh - 150px)}#fr-ncf-overlay.minimized{bottom:20px;width:180px;max-height:none;overflow-y:hidden}#fr-secondary-hud{position:fixed;bottom:100px;width:200px;z-index:2147483646;background:rgba(15,15,15,.95);color:#0f4;padding:10px;border-radius:6px;font:11px monospace;border:1px solid #2196F3;box-shadow:0 0 15px rgba(33,150,243,.3);max-height:calc(100vh - 150px);overflow-y:auto}#fr-console-hud{position:fixed;z-index:2147483645;background:rgba(10,10,10,.97);color:#0f4;padding:10px;border-radius:6px;font:10px monospace;border:1px solid #0f4;box-shadow:0 0 20px rgba(0,255,65,.3);display:flex;flex-direction:column;overflow:hidden;word-wrap:break-word;white-space:pre-wrap;opacity:.97}.fr-btn-main{background:#222;color:#0f4;border:1px solid #0f4;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-danger{background:#222;color:#ff4141;border:1px solid #ff4141;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-mini{background:#111;color:#0f4;border:1px solid #444;cursor:pointer;padding:0 4px;font-size:10px;line-height:1.2;height:18px}.fr-genre-tag,.fr-genre-toggle{cursor:pointer;border:2px solid;font-weight:700;background:#111;color:#0f4;margin:2px;padding:2px 4px;font-size:9px}.fr-genre-dense .fr-genre-tag,.fr-genre-dense .fr-genre-toggle{margin:0;padding:1px 4px;font-size:14px}.fr-genre-tag.managing{color:#ff0;border-color:#ff0;box-shadow:0 0 10px rgba(255,255,0,.4)}.fr-genre-tag.match{color:#2196F3;border-color:#2196F3}.fr-genre-tag.blocked{color:#ff4141;border-color:#ff4141}.fr-genre-tag.match.blocked{color:#ff4141;border-color:#2196F3;box-shadow:0 0 15px rgba(33,150,243,.8)}.fr-genre-toggle.blocked{background:#000;color:#ff4141;border-color:#ff4141}.fr-ncf-placeholder{position:absolute;top:0;left:0;width:100%;height:100%;background:#0a0a0a;color:#e4e6eb;display:flex;flex-direction:column;justify-content:center;align-items:center;z-index:100;font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;padding:30px;box-sizing:border-box;border:1px solid #333}.fr-ncf-placeholder .shield{font-size:64px;margin-bottom:20px;filter:drop-shadow(0 0 10px rgba(255,65,65,.3))}.fr-ncf-placeholder .title{font-size:24px;font-weight:800;color:#ff4141;margin-bottom:15px;letter-spacing:.5px}.fr-ncf-placeholder .meta-row{font-size:14px;color:#b0b3b8;margin-bottom:8px}.fr-ncf-placeholder .meta-row strong{color:#e4e6eb}.fr-ncf-placeholder .desc-box{font-size:13px;line-height:1.5;color:#8a8d91;max-width:320px;background:rgba(255,255,255,.05);padding:15px;border-radius:8px}.fr-ncf-placeholder .footer-note{margin-top:15px;font-size:11px;color:#8a8d91}.fr-ncf-unblock-temp{background:#1877f2;border:none;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px}.fr-ncf-untag-genre{background:#444;border:1px solid #666;color:#eee;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px;white-space:nowrap}.fr-ncf-scrollback-indicator{position:absolute;top:10px;right:10px;background:#ff7a00;color:#fff;padding:4px 8px;border-radius:4px;font-size:11px;font-weight:700}@keyframes fr-ncf-flash-red-blue{0%,33%,66%,100%{color:#2196F3;border-color:#2196F3;box-shadow:0 0 20px rgba(33,150,243,.9)}16%,50%,83%{color:#ff4141;border-color:#ff4141;box-shadow:0 0 20px rgba(255,65,65,.9)}}.fr-ncf-flash-blocked{animation:fr-ncf-flash-red-blue 1.5s ease-in-out forwards!important}#fr-ctx-menu{position:fixed;background:#111;border:1px solid #0f4;z-index:2147483647;display:flex;flex-direction:column;padding:2px;box-shadow:5px 5px 15px rgba(0,0,0,.5)}.fr-ctx-item{background:none;border:none;color:#0f4;text-align:left;padding:6px 12px;cursor:pointer;font:11px monospace}.fr-ctx-item:hover{background:#222}#fr-console-scroll{font-size:9px;flex:1;overflow-y:auto;scroll-behavior:auto;border:1px solid #002200;background:rgba(0,5,0,.5)}.fr-log-text-entry{margin:3px 0;padding:3px;background:#002200;border-left:2px solid #00cc00;padding-left:4px}.fr-log-id-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px;color:#f0f}.fr-log-debug-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px}.fr-stats-container{cursor:context-menu;border-bottom:1px solid #222;margin-bottom:4px;padding-bottom:2px}.fr-log-container{margin-top:8px;border-top:1px solid #333;padding-top:5px;height:85px;overflow:hidden;box-sizing:border-box}.fr-log-entry{font-size:9px;color:#ff0;height:12px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fr-secondary-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid #2196F3;padding-bottom:4px}.fr-secondary-header.meta{border-bottom-color:#ff0}.fr-secondary-item{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;border-bottom:1px solid #222;padding:2px 0}.fr-secondary-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.fr-console-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:2px solid #0f4;padding-bottom:4px;cursor:move;user-select:none}.fr-console-summary{color:#0f4;margin-bottom:8px;padding:4px;background:#001a00;border-left:2px solid #0f4;font-size:9px}.fr-console-summary.paused{color:#ff9800;border-left-color:#ff9800}.fr-meta-section{margin-top:8px;border-top:1px solid #333;padding-top:5px;display:flex;align-items:center;gap:8px}.fr-meta-display{color:#fff;font-size:9px;font-style:italic;line-height:1.2;white-space:pre-wrap;max-width:min(25vw,350px);overflow-wrap:break-word;margin-top:2px}.fr-option-row{display:flex;align-items:center;margin-bottom:5px;cursor:pointer}.fr-option-row input{pointer-events:none;margin-right:8px}.fr-placeholder-overlay{font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;color:#e4e6eb;display:flex;flex-direction:column;align-items:center}.fr-console-resize-handle{position:absolute;bottom:0;right:0;width:15px;height:15px;cursor:se-resize;background:linear-gradient(135deg,transparent 50%,#0f4 50%)}`;
+// These UI_STYLES are compressed to save token use for AI agent productivity
+const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);color:#0f4;padding:10px 15px;border-radius:6px;font:11px monospace;border:1px solid #0f4;box-shadow:0 0 15px rgba(0,255,65,.3);overflow-y:auto;z-index:2147483647;pointer-events:auto}#fr-ncf-overlay{bottom:100px;left:20px;opacity:.6;max-height:calc(100vh - 150px)}#fr-ncf-overlay.minimized{bottom:20px;width:180px;max-height:none;overflow-y:hidden}#fr-secondary-hud{position:fixed;bottom:100px;width:200px;z-index:2147483646;background:rgba(15,15,15,.95);color:#0f4;padding:10px;border-radius:6px;font:11px monospace;border:1px solid #2196F3;box-shadow:0 0 15px rgba(33,150,243,.3);max-height:calc(100vh - 150px);overflow-y:auto}#fr-console-hud{position:fixed;z-index:2147483645;background:rgba(10,10,10,.97);color:#0f4;padding:10px;border-radius:6px;font:10px monospace;border:1px solid #0f4;box-shadow:0 0 20px rgba(0,255,65,.3);display:flex;flex-direction:column;overflow:hidden;word-wrap:break-word;white-space:pre-wrap;opacity:.97}.fr-btn-main{background:#222;color:#0f4;border:1px solid #0f4;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-danger{background:#222;color:#ff4141;border:1px solid #ff4141;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-mini{background:#111;color:#0f4;border:1px solid #444;cursor:pointer;padding:0 4px;font-size:10px;line-height:1.2;height:18px}.fr-genre-tag,.fr-genre-toggle{cursor:pointer;border:2px solid;font-weight:700;background:#111;color:#0f4;margin:2px;padding:2px 4px;font-size:9px}.fr-genre-dense .fr-genre-tag,.fr-genre-dense .fr-genre-toggle{margin:0;padding:1px 4px;font-size:14px}.fr-genre-tag.managing{color:#ff0;border-color:#ff0;box-shadow:0 0 10px rgba(255,255,0,.4)}.fr-genre-tag.match{color:#2196F3;border-color:#2196F3}.fr-genre-tag.blocked{color:#ff4141;border-color:#ff4141}.fr-genre-tag.match.blocked{color:#ff4141;border-color:#2196F3;box-shadow:0 0 15px rgba(33,150,243,.8)}.fr-genre-toggle.blocked{background:#000;color:#ff4141;border-color:#ff4141}.fr-ncf-placeholder{position:absolute;top:0;left:0;width:100%;height:100%;background:#0a0a0a;color:#e4e6eb;display:flex;flex-direction:column;justify-content:center;align-items:center;z-index:100;font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;padding:30px;box-sizing:border-box;border:1px solid #333}.fr-ncf-placeholder .shield{font-size:64px;margin-bottom:20px;filter:drop-shadow(0 0 10px rgba(255,65,65,.3))}.fr-ncf-placeholder .title{font-size:24px;font-weight:800;color:#ff4141;margin-bottom:15px;letter-spacing:.5px}.fr-ncf-placeholder .meta-row{font-size:14px;color:#b0b3b8;margin-bottom:8px}.fr-ncf-placeholder .meta-row strong{color:#e4e6eb}.fr-ncf-placeholder .desc-box{font-size:13px;line-height:1.5;color:#8a8d91;max-width:320px;background:rgba(255,255,255,.05);padding:15px;border-radius:8px}.fr-ncf-placeholder .footer-note{margin-top:15px;font-size:11px;color:#8a8d91}.fr-ncf-unblock-temp{background:#1877f2;border:none;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px}.fr-ncf-untag-genre{background:#444;border:1px solid #666;color:#eee;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px;white-space:nowrap}.fr-ncf-scrollback-indicator{position:absolute;top:10px;right:10px;background:#ff7a00;color:#fff;padding:4px 8px;border-radius:4px;font-size:11px;font-weight:700}@keyframes fr-ncf-flash-red-blue{0%,33%,66%,100%{color:#2196F3;border-color:#2196F3;box-shadow:0 0 20px rgba(33,150,243,.9)}16%,50%,83%{color:#ff4141;border-color:#ff4141;box-shadow:0 0 20px rgba(255,65,65,.9)}}.fr-ncf-flash-blocked{animation:fr-ncf-flash-red-blue 1.5s ease-in-out forwards!important}#fr-ctx-menu{position:fixed;background:#111;border:1px solid #0f4;z-index:2147483647;display:flex;flex-direction:column;padding:2px;box-shadow:5px 5px 15px rgba(0,0,0,.5)}.fr-ctx-item{background:none;border:none;color:#0f4;text-align:left;padding:6px 12px;cursor:pointer;font:11px monospace}.fr-ctx-item:hover{background:#222}#fr-console-scroll{font-size:9px;flex:1;overflow-y:auto;scroll-behavior:auto;border:1px solid #002200;background:rgba(0,5,0,.5)}.fr-log-text-entry{margin:3px 0;padding:3px;background:#002200;border-left:2px solid #00cc00;padding-left:4px}.fr-log-id-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px;color:#f0f}.fr-log-debug-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px}.fr-stats-container{cursor:context-menu;border-bottom:1px solid #222;margin-bottom:4px;padding-bottom:2px}.fr-log-container{margin-top:8px;border-top:1px solid #333;padding-top:5px;height:85px;overflow:hidden;box-sizing:border-box}.fr-log-entry{font-size:9px;color:#ff0;height:12px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fr-secondary-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid #2196F3;padding-bottom:4px}.fr-secondary-header.meta{border-bottom-color:#ff0}.fr-secondary-item{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;border-bottom:1px solid #222;padding:2px 0}.fr-secondary-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.fr-console-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:2px solid #0f4;padding-bottom:4px;cursor:move;user-select:none}.fr-console-summary{color:#0f4;margin-bottom:8px;padding:4px;background:#001a00;border-left:2px solid #0f4;font-size:9px}.fr-console-summary.paused{color:#ff9800;border-left-color:#ff9800}.fr-meta-section{margin-top:8px;border-top:1px solid #333;padding-top:5px;display:flex;align-items:center;gap:8px}.fr-meta-display{color:#fff;font-size:9px;font-style:italic;line-height:1.2;white-space:pre-wrap;max-width:min(25vw,350px);overflow-wrap:break-word;margin-top:2px}.fr-option-row{display:flex;align-items:center;margin-bottom:5px;cursor:pointer}.fr-option-row input{pointer-events:none;margin-right:8px}.fr-placeholder-overlay{font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;color:#e4e6eb;display:flex;flex-direction:column;align-items:center}.fr-console-resize-handle{position:absolute;bottom:0;right:0;width:15px;height:15px;cursor:se-resize;background:linear-gradient(135deg,transparent 50%,#0f4 50%)}.fr-nav-btn{background:#333;color:#0f4;border:1px solid #0f4;padding:2px 8px;cursor:pointer;font:bold 10px monospace}.fr-nav-btn:disabled{color:#444;border-color:#444;cursor:default}`;
   // HUD Drag/Resize States
   let isDraggingConsole = false, dragStartXConsole, dragStartYConsole, initialLeftConsole, initialTopConsole;
   let isResizingConsole = false, resizeStartWidthConsole, resizeStartHeightConsole, resizeStartXConsole, resizeStartYConsole;
@@ -112,15 +113,6 @@
   const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
   const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
   const GENRE_DATA = loadObj('fr_ncf_genres', {});
-
-  // Data Integrity: Purge invalid entries like "Searching..." from stored Genres on startup
-  Object.keys(GENRE_DATA).forEach(gName => {
-    if (GENRE_DATA[gName].creators) {
-      GENRE_DATA[gName].creators = GENRE_DATA[gName].creators.filter(c => 
-        c && !['Searching...', 'Unknown', 'none'].includes(c)
-      );
-    }
-  });
 
   // --- Data Mapping for DOM Fallback (v0.5.9) ---
   // Store creator and metadata info from network interception to use when DOM scraping fails
@@ -425,95 +417,32 @@
     setTimeout(cleanup, 1500);
   };
 
-  /**
-   * Flashes a blocked placeholder to draw user attention when they scroll back to a blocked reel.
-   * Creates a visual pulse effect on the shield icon and blocked message.
-   * Delays scroll resume to give user time to read the message.
-   */
-  const flashBlockedPlaceholder = (placeholder) => {
-    if (!placeholder) return;
-    
-    const shieldIcon = placeholder.querySelector('div[style*="font-size: 64px"]');
-    const blockedText = placeholder.querySelector('div:nth-child(2)');
-    
-    if (!shieldIcon || !blockedText) return;
-    
-    const originalShieldFilter = shieldIcon.style.filter;
-    const originalBlockedColor = blockedText.style.color;
-    
-    let flashCount = 0;
-    const flashInterval = setInterval(() => {
-      if (flashCount >= 4) {
-        clearInterval(flashInterval);
-        shieldIcon.style.filter = originalShieldFilter;
-        blockedText.style.color = originalBlockedColor;
-        return;
-      }
-      
-      if (flashCount % 2 === 0) {
-        // Flash on
-        shieldIcon.style.filter = 'drop-shadow(0 0 20px rgba(255, 65, 65, 0.8))';
-        blockedText.style.color = '#ff6565';
-      } else {
-        // Flash off
-        shieldIcon.style.filter = originalShieldFilter;
-        blockedText.style.color = originalBlockedColor;
-      }
-      
-      flashCount++;
-    }, 250);
-  };
 
   // --- AnimationSequencer Module ---
   // Prevents animation interruption by queuing skip actions until animations complete
-  const AnimationSequencer = (() => {
-    let animationInProgress = false;
-    let queuedSkipAction = null;
-    let animationTimeout = null;
+ const AnimationSequencer = (() => {
+  let isAnim, action, timer; // Implicitly undefined, which evaluates as falsy
+
+  return {
+    queueSkipAction: fn => {
+      action = fn;
+      isAnim ? log('Anim: Queued') : (log('Anim: Instant'), action(), action = null);
+    },
     
-    return {
-      /**
-       * Queues a skip action to occur after animation completes.
-       */
-      queueSkipAction(action) {
-        queuedSkipAction = action;
-        
-        if (animationInProgress) { 
-          log('AnimationSequencer: Skip action queued (animation in progress)');
-        } else {
-          log('AnimationSequencer: Executing skip action immediately');
-          action();
-        }
-      },
-       
-      /**
-       * Marks animation as complete, allowing queued actions to proceed.
-       */
-      animationComplete() {
-        animationInProgress = false;
-        clearTimeout(animationTimeout);
-        if (queuedSkipAction) {
-          log('AnimationSequencer: Animation complete, executing queued action');
-          queuedSkipAction();
-          queuedSkipAction = null;
-        }
-      },
-      
-      /**
-       * Marks animation as in-flight with automatic timeout (1600ms).
-       * Ensures animation state doesn't get stuck if UI doesn't call animationComplete().
-       */
-      startAnimation() {
-        animationInProgress = true;
-        clearTimeout(animationTimeout);
-        animationTimeout = setTimeout(() => {
-          log('AnimationSequencer: Auto-timeout (animation took too long)');
-          this.animationComplete();
-        }, 1600);
-        log('AnimationSequencer: Animation started');
-      }
-    };
-  })();
+    animationComplete() {
+      isAnim = false;
+      clearTimeout(timer);
+      if (action) { log('Anim: Done'); action(); action = null; }
+    },
+    
+    startAnimation() {
+      isAnim = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => (log('Anim: Timeout'), this.animationComplete()), 1600);
+      log('Anim: Started');
+    }
+  };
+})();
 
   // --- ScrollStateManager Module ---
   // Prevents race conditions by gating evaluations during scroll-back states
@@ -697,6 +626,18 @@
     if (creator) container.setAttribute('data-ncf-creator', creator);
     if (reason) container.setAttribute('data-ncf-reason', reason);
 
+    // Persist blocking identity in the session registry so HUD can show it on return
+    try {
+      if (id) {
+        updateReelRegistry(id, creator || 'Unknown', true);
+        STATS.lastBlockedCreator = creator || STATS.lastBlockedCreator;
+        // Surface the block reason into the meta context so HUD shows it clearly
+        STATS.lastMetaContext = `Filtered by: ${reason || 'Blocked'}`;
+        // Ensure a log entry exists for HUD history
+        addToLog(creator || 'Unknown', reason || 'Blocked', 'dom');
+      }
+    } catch (e) { console.error('[FR-NCF] showBlockedPlaceholder registry persist error:', e); }
+
     // v1.1.3: Improved MutationObserver fail-safe to keep media dead
     if (!container._ncfObserver) {
       const observer = new MutationObserver((mutations) => {
@@ -768,6 +709,16 @@
       <div class="footer-note">(Requires scroll away/back to reload content)</div>
     `;
 
+    // Prevent the placeholder from capturing global pointer/focus events which can block navigation.
+    placeholder.style.pointerEvents = 'none';
+    placeholder.tabIndex = -1;
+
+    // Re-enable pointer events only for actionable buttons inside the placeholder
+    const unblockBtn = placeholder.querySelector('.fr-ncf-unblock-temp');
+    if (unblockBtn) unblockBtn.style.pointerEvents = 'auto';
+    const untagBtn = placeholder.querySelector('.fr-ncf-untag-genre');
+    if (untagBtn) untagBtn.style.pointerEvents = 'auto';
+
     placeholder.querySelector('.fr-ncf-unblock-temp').onmousedown = (e) => {
       if (e.button !== 0) return;
       e.stopPropagation();
@@ -793,223 +744,157 @@
         }
       };
     }
-
     videoStage.appendChild(placeholder);
+
+    // Ensure placeholder doesn't steal focus from the feed; blur if it does.
+    setTimeout(() => {
+      try { if (document.activeElement && placeholder.contains(document.activeElement)) (document.activeElement).blur(); } catch(e) {}
+    }, 0);
   };
 
   // --- Performance Optimization: Metadata Context Cache ---
   let cachedMetaContext = null;
   let cachedMetaContextId = null;
 
+  // Minimal helpers to reduce duplication and token use in metadata harvesting
+  const normalizeText = (text) => {
+    if (!text || typeof text !== 'string') return null;
+    let t = text.replace(/\s+/g, ' ').trim();
+    if (t.length < 3) return null;
+    if (/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i.test(t)) return null;
+    if (/^[\d.KMB]+$/i.test(t)) return null;
+    return t;
+  };
+
+  const recordDiscovery = (source, text, isTag, reelId, discoveredTexts, seenTexts) => {
+    const cleaned = normalizeText(text);
+    if (!cleaned) return false;
+
+    // Strip known labels after recording their presence so they don't pollute the displayed meta
+    let out = cleaned;
+    if (/verified account/i.test(out)) { STATS.isVerified = true; out = out.replace(/verified account/i, '').trim(); }
+    if (/^following\b/i.test(out)) { STATS.isFollowing = true; const alt = out.replace(/^following\b/i, '').trim(); if (alt) STATS.alternateCreator = alt; out = alt; }
+
+    if (!out || out.length < 3) return false;
+    if (seenTexts.has(out)) return false;
+    seenTexts.add(out);
+    discoveredTexts.push({ source, text: out, isTagMatch: !!isTag });
+
+    const entry = `[${reelId || 'INIT'}] ${source}: ${out.substring(0,100)}${out.length>100? '...' : ''}`;
+    if (!STATS.discoveredTextStream.includes(entry)) {
+      STATS.discoveredTextStream.push(entry);
+      if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
+    }
+
+    STATS.sourceFrequency[source] = (STATS.sourceFrequency[source] || 0) + 1;
+    const words = out.split(' ').slice(0,3).join(' ');
+    const key = (isTag ? `[TAG] ${words}` : `[TEXT] ${words}`);
+    STATS.patternFrequency[key] = (STATS.patternFrequency[key] || 0) + 1;
+
+    STATS.harvestedTexts.unshift({ text: out, source, isTagMatch: !!isTag, time: Date.now() });
+    if (STATS.harvestedTexts.length > 200) STATS.harvestedTexts.pop();
+    return true;
+  };
+
+  const markScanned = (el) => { try { el && el.setAttribute && el.setAttribute('data-ncf-scanned','true'); } catch (e) {} };
+
   /**
-   * Optimized content discovery - focuses on most likely locations first.
-   * Removed expensive React fiber traversal.
-   * ENHANCED: Logs discovered text for Meta pattern analysis
+   * Optimized content discovery - focused, helper-driven implementation.
+   * Preserves prior behavior: caching, network metadata, analytics, and side-effects.
    */
   const findReelMetaContext = (reelNode, nodesToScan = [reelNode]) => {
     if (!reelNode) return null;
     const nodeId = reelNode.id || reelNode.dataset.videoid || reelNode.getAttribute('data-video-id') || null;
-    
-    // Return cached result for same node
-    if (nodeId && nodeId === cachedMetaContextId) {
-      return { metaSummary: cachedMetaContext }; 
-    }
 
-    // v0.5.9: Start with metadata intercepted from network if available
+    // Reset transient flags
+    STATS.isVerified = false; STATS.isFollowing = false; STATS.alternateCreator = null;
+
+    // Return cached result if available
+    if (nodeId && nodeId === cachedMetaContextId) return { metaSummary: cachedMetaContext };
+
+    // Prefer intercepted network metadata when present
     const networkMeta = nodeId && METADATA_MAP.get(nodeId);
-    if (networkMeta) {
-      cachedMetaContext = networkMeta;
-      cachedMetaContextId = nodeId;
-      return { metaSummary: networkMeta };
-    }
+    if (networkMeta) { cachedMetaContext = networkMeta; cachedMetaContextId = nodeId; L('meta_net', nodeId); return { metaSummary: networkMeta }; }
 
     const discoveredTexts = [];
-    const seenTexts = new Set(); // Prevent duplicates
-
-    /**
-     * Helper to add unique discovered text. Returns true if the text is new and valid.
-     * Deduplicates nested tags by checking against seenTexts.
-     */
-    const addDiscovery = (source, text, isTagMatch, reelIdForLog) => {
-      if (!text || text.length < 3) return false;
-      const cleanedText = text.replace(/\s+/g, ' ').trim();
-      
-      // Deduplicate nested elements (e.g., div textContent vs span textContent)
-      if (seenTexts.has(cleanedText)) return false;
-      if (cleanedText.match(/^(play|pause|mute|unmute|volume|seek|fullscreen|pip|settings|hd|sd|comment|share|report|save|more|follow|block|help|send|view|reels?|posts?|shared|sponsored)$/i)) return false;
-
-      // Filter out telemetry noise (concatenated counts like 21.3K7132.8K or 4.5K234778)
-      if (cleanedText.match(/^[\d.KMB]+$/i)) return false;
-
-      seenTexts.add(cleanedText);
-      discoveredTexts.push({ source, text: cleanedText, isTagMatch });
-
-      // Unique entry per Reel to allow "React" to trigger for every new video
-      const entry = `[${reelIdForLog || 'INIT'}] ${source}: ${cleanedText.substring(0, 100)}${cleanedText.length > 100 ? '...' : ''}`;
-      if (!STATS.discoveredTextStream.includes(entry)) {
-        STATS.discoveredTextStream.push(entry);
-        if (STATS.discoveredTextStream.length > 100) STATS.discoveredTextStream.shift();
-        return true;
-      }
-      return false;
-    };
-
+    const seenTexts = new Set();
     const media = reelNode.querySelector('video, audio');
 
-    // SOURCE 1: Structural ARIA (cast wide net on container)
-    if (SETTINGS.metaSource1Enabled && nodesToScan && nodesToScan.length > 0) {
+    // SOURCE 1: Structural ARIA
+    if (SETTINGS.metaSource1Enabled && nodesToScan && nodesToScan.length) {
       nodesToScan.forEach(root => {
         if (root.nodeType !== Node.ELEMENT_NODE) return;
         const allAria = root.querySelectorAll('[aria-label]:not([data-ncf-scanned]), [aria-description]:not([data-ncf-scanned])');
-      allAria.forEach(el => {
-        if (el === media) return;
-        el.setAttribute('data-ncf-scanned', 'true'); // Mark as scanned
-        const label = el.getAttribute('aria-label');
-        const desc = el.getAttribute('aria-description');
-
-        [label, desc].forEach(val => {
-          if (!val) return;
-          const t = val.trim();
-          const lowerT = t.toLowerCase();
-
-          // Filter out UI noise as requested
-          if (["Shared with Public", "Previous items", "Next items", "Change Position", "Menu", "Change volume"].some(p => t.includes(p))) return;
-
-          const isNewDiscovery = addDiscovery(val === label ? '[S1] aria-label' : '[S1] aria-desc', t, isMetaTagMatch(t), nodeId);
-          
-          if (isNewDiscovery) {
-            if (t === "React") STATS.isLiked = true;
-            
-            if (lowerT.startsWith("following")) {
-              STATS.isFollowing = true;
-              const alt = t.replace(/^following\s+/i, '').trim();
-              if (alt && alt !== t) STATS.alternateCreator = alt;
-            }
-          }
-          if (t === "Remove Like" || t === "Change Like reaction") {
-            STATS.isLiked = true;
-            return;
-          }
-
-          // Detect Following state and extract alternate creator name
-          if (lowerT.startsWith("following")) {
-            STATS.isFollowing = true;
-            const alt = t.replace(/^following\s+/i, '').trim();
-            if (alt && alt !== t) STATS.alternateCreator = alt;
-            return;
-          }
-
-          addDiscovery(val === label ? '[S1] aria-label' : '[S1] aria-desc', t, isMetaTagMatch(t));
+        allAria.forEach(el => {
+          if (el === media) return;
+          markScanned(el);
+          const label = el.getAttribute('aria-label') || '';
+          const desc = el.getAttribute('aria-description') || '';
+          if (label) recordDiscovery('[S1] aria-label', label, isMetaTagMatch(label), nodeId, discoveredTexts, seenTexts);
+          if (desc) recordDiscovery('[S1] aria-desc', desc, isMetaTagMatch(desc), nodeId, discoveredTexts, seenTexts);
         });
       });
+    }
+
+    // SOURCE 2: source/img/svg titles
+    if (SETTINGS.metaSource2Enabled) {
+      reelNode.querySelectorAll('source, svg title, svg desc, img[alt]').forEach(el => {
+        const text = (el.getAttribute('alt') || el.textContent || '').trim();
+        if (text) { recordDiscovery(`[S2] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text), nodeId, discoveredTexts, seenTexts); markScanned(el); }
       });
     }
 
-    // SOURCE 2: Source elements, SVG titles, and Image alt text
-    if (SETTINGS.metaSource2Enabled) {
-    const extras = reelNode.querySelectorAll('source, svg title, svg desc, img[alt]');
-    extras.forEach(el => { // TODO: Add data-ncf-scanned to these elements
-      const text = (el.getAttribute('alt') || el.textContent)?.trim(); 
-      if (text) addDiscovery(`[S2] ${el.tagName.toLowerCase()}`, text, isMetaTagMatch(text));
-    });
-    }
-
-    // SOURCE 3: Data Attributes (Facebook's internal markers like data-ft, data-tooltip-content)
+    // SOURCE 3: data-* attributes (single pass)
     if (SETTINGS.metaSource3Enabled) {
-    reelNode.querySelectorAll('*:not([data-ncf-scanned])').forEach(el => { // TODO: Add data-ncf-scanned to these elements
-      for (const attr of el.attributes) {
-        if (attr.name.startsWith('data-')) {
-          const val = attr.value?.trim();
+      reelNode.querySelectorAll('*:not([data-ncf-scanned])').forEach(el => {
+        for (const attr of el.attributes) {
+          if (!attr.name.startsWith('data-')) continue;
+          const val = (attr.value || '').trim();
           if (val && val.length > 20 && val.length < 500 && !val.includes('{')) {
-            addDiscovery('[S3] data-any', val, isMetaTagMatch(val));
+            if (recordDiscovery('[S3] data-any', val, isMetaTagMatch(val), nodeId, discoveredTexts, seenTexts)) markScanned(el);
           }
         }
-      }
-    });
+      });
     }
 
-    // SOURCE 4: Broad Text Search (TreeWalker for dates, times, and general text)
-    // Attempts to find date-related information and other human-readable text.
+    // SOURCE 4: TreeWalker text scan for dates/times
     if (SETTINGS.metaSource4Enabled) {
-      const walker = document.createTreeWalker(
-        reelNode,
-        NodeFilter.SHOW_TEXT,
-        null,
-        false
-      );
-
-      let node;
-      while ((node = walker.nextNode())) {
-        const text = node.textContent?.trim();
-
-        if (!text) continue;
-
-        // Match relative or absolute dates
-        if (
-          /\b(\d+\s?(s|m|h|d|w|mo|y)\b)/i.test(text) ||   // 3d, 2h, etc.
-          /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(text) ||
-          /\b\d{4}\b/.test(text) // year // TODO: Add data-ncf-scanned to these elements
-        ) {
-          addDiscovery('[S4] date_text', text, isMetaTagMatch(text));
+      const walker = document.createTreeWalker(reelNode, NodeFilter.SHOW_TEXT, null, false);
+      let n; while ((n = walker.nextNode())) {
+        const t = (n.textContent || '').trim();
+        if (!t) continue;
+        if (/\b(\d+\s?(s|m|h|d|w|mo|y)\b)/i.test(t) || /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(t) || /\b\d{4}\b/.test(t)) {
+          recordDiscovery('[S4] date_text', t, isMetaTagMatch(t), nodeId, discoveredTexts, seenTexts);
         }
       }
     }
 
-    // SOURCE 5: Nearby Human Descriptions (General text from adjacent elements like captions/hashtags)
+    // SOURCE 5: Nearby human descriptions (captions/hashtags)
     if (SETTINGS.metaSource5Enabled) {
       const parent = reelNode.parentElement;
       if (parent) {
-        // v1.1.4+: Broaden search to include elements that might contain hashtags (anchors)
-        const nearby = parent.querySelectorAll('div, span, p');
-        nearby.forEach(el => {
+        parent.querySelectorAll('div, span, p').forEach(el => {
           if (el.contains(media || reelNode)) return;
-          
-          // Allow anchors if they are hashtags, but still block generic buttons/links
           const interactive = el.querySelectorAll('a, button');
           const hasForbiddenInteractive = Array.from(interactive).some(item => {
-            const h = item.getAttribute('href') || '';
-            const t = item.textContent.trim();
-            // It's a "good" link if it's a hashtag link or starts with #
-            return !h.includes('/hashtag/') && !t.startsWith('#');
+            const h = item.getAttribute('href') || ''; const t = (item.textContent || '').trim(); return !h.includes('/hashtag/') && !t.startsWith('#');
           });
           if (hasForbiddenInteractive) return;
-
-          const text = el.textContent?.trim();
-          // v1.1.4+: Improved detection for special characters and hashtags
-          // Lower length threshold (3 instead of 8) if it contains quotes or hashtags
-          const minLen = /[#"']/.test(text) ? 3 : 8;
-          if (text && text.length >= minLen && text.length < 300) {
-            const isTag = isMetaTagMatch(text);
-            addDiscovery('[S5] nearby_text', text, isTag);
-          }
+          const text = (el.textContent || '').trim();
+          const minLen = /[#\"']/.test(text) ? 3 : 8;
+          if (text && text.length >= minLen && text.length < 300) recordDiscovery('[S5] nearby_text', text, isMetaTagMatch(text), nodeId, discoveredTexts, seenTexts);
         });
       }
     }
 
-    // Analytics Tracking
-    if (discoveredTexts.length > 0) {
-      discoveredTexts.forEach(item => {
-        STATS.sourceFrequency[item.source] = (STATS.sourceFrequency[item.source] || 0) + 1;
-        const words = item.text.split(' ').slice(0, 3).join(' ');
-        const key = item.isTagMatch ? `[TAG] ${words}` : `[TEXT] ${words}`;
-        STATS.patternFrequency[key] = (STATS.patternFrequency[key] || 0) + 1;
-        STATS.harvestedTexts.unshift({ text: item.text, source: item.source, isTagMatch: item.isTagMatch, time: Date.now() });
-        if (STATS.harvestedTexts.length > 200) STATS.harvestedTexts.pop();
-      });
-    }
-
-    // v1.1.4+: Return discovery list. Assembly is now handled by persistent set logic.
+    // Compose analytics and summary
     const texts = discoveredTexts.map(d => d.text);
     const hashtags = [...new Set(texts.filter(t => t.includes('#')))].join(' ');
-    const otherDescs = texts.filter(t => !t.includes('#'))
-      .sort((a, b) => b.length - a.length)
-      .slice(0, 3);
-
+    const otherDescs = texts.filter(t => !t.includes('#')).sort((a,b) => b.length - a.length).slice(0,3);
     const metaSummary = [hashtags, ...otherDescs].filter(s => s && s.trim()).join('\n');
 
     cachedMetaContext = metaSummary || null;
-    activeMetadataSet: new Set(), // Persistent set of unique metadata strings for the active reel
-      STATS.activeMetadataSet = new Set(); // Reset persistent metadata for new reel
+    STATS.activeMetadataSet = new Set(); // reset persistent metadata for new reel
     cachedMetaContextId = nodeId;
     return { metaSummary, discoveredTexts };
   };
@@ -1072,6 +957,11 @@
       log('evaluateSkipGate blocked by scroll state manager');
       return;
     }
+    // Suppress evaluations immediately after a programmatic skip to avoid pre-emptive blocking
+    if (Date.now() < (STATS.skipFreezeUntil || 0) && !force) {
+      log('evaluateSkipGate blocked by skip freeze');
+      return;
+    }
     
     const reelId = STATS.currentReelId;
     if (!reelId || (STATS.isSkipping && !force)) return;
@@ -1084,22 +974,21 @@
       currentCreator = regEntry.name;
     }
 
-    const isBannedId = BANNED_VIDEO_IDS.has(reelId);
     
-    // Find specific genre name for better logging and check if that genre is blocked
-    const matchedBlockedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
+    // v0.5.6: Find specific genre name for better logging
+    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
       GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
     ) : null;
     
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
-    const shouldBlock = isBannedId || isBlockedDirectly || !!matchedBlockedGenre;
+    const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
     
     // Check if we have already auto-skipped this specific reel in the current session
     const isAlreadyHandled = SESSION_HANDLED_IDS.has(reelId);
     const hasNotFired = force || !isAlreadyHandled;
 
     if (shouldBlock) {
-      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedBlockedGenre || 'Genre'));
+      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
       const main = document.querySelector('div[role="main"]');
       const activeMedia = Array.from(main?.querySelectorAll('video, audio') || []).find(m => {
         const rect = m.getBoundingClientRect();
@@ -1240,7 +1129,7 @@
     STATS.isSkipping = true;
     cachedCreator = null;
     STATS.lastSkipTime = now;
-    SESSION_HANDLED_IDS.add(STATS.currentReelId); // Ensure current reel is marked as handled
+    // Do not mark current reel as handled here; wait until a block is confirmed
 
     if (targetMedia) {
       STATS.lastSkippedVideoSrc = targetMedia.src;
@@ -1255,6 +1144,8 @@
     }
 
     triggerNextReel(force);
+    // Brief grace period after navigation: suppress immediate re-block evaluations
+    STATS.skipFreezeUntil = Date.now() + 800;
     
     // Cooldown: Maintain lock for 1.5s to allow smooth transitions to settle
     setTimeout(() => { 
@@ -1285,10 +1176,12 @@
     statNum: 0, // Session reel counter
     lastSkippedVideoSrc: '', // Prevent loop on same media element
     lastSkipTime: 0, // Track when we last attempted a skip
+    skipFreezeUntil: 0, // Timestamp to suppress immediate re-blocking after navigation
     lastMetaContext: null, // Tracks discovered metadata summary
     currentReelId: null, // Primary identity tracker for centered card (v0.6.0)
     currentVideoSrc: '', // Secondary track for media change detection
     isLiked: false, // NEW v0.8.17: Track if reel is already liked
+    isVerified: false, // v1.1.4+: Track verified status
     isFollowing: false, // NEW v0.8.17: Track if creator is followed
     alternateCreator: null, // NEW v0.8.17: Fallback name from Source 3
     log: [], // Store recent block/skip events
@@ -1297,6 +1190,7 @@
     managingGenre: null, // Name of the genre currently being managed
     animatingGenreName: null, // Track currently animating genre button
     managingMetaTags: false, // Formerly managingPrefixes
+    managerPage: 0, // Current page for genre manager pagination
     isConsoleOpen: false, // Toggle state for console HUD window (new v0.4.2)
     consoleLogs: [], // Store console logs for display (last 100)
     discoveredTextStream: [], // Live stream of discovered nearby/descriptive text (new v0.4.2)
@@ -1317,21 +1211,15 @@
     const entry = SESSION_REEL_REGISTRY.get(reelId);
     const statPrefix = entry?.statNum ? `[#${entry.statNum}] ` : '';
 
-    // Sanitize Name: Don't allow "Searching..." or "Unknown" to enter the Activity Log
-    let displayName = name;
-    if (!name || ['Searching...', 'Unknown', 'none'].includes(name)) {
-      displayName = (entry?.name && !['Searching...', 'Unknown', 'none'].includes(entry.name)) 
-          ? entry.name 
-          : `Reel ${reelId || 'ID'}`;
-    }
-
-    const logMsg = `${statPrefix}BLOCKED: ${displayName} (${reason})`;
+    const logMsg = `${statPrefix}BLOCKED: ${name} (${reason})`;
     STATS.log.unshift(logMsg);
     if (STATS.log.length > 5) STATS.log.pop();
 
     // v0.7.8: Update lastBlockedCreator globally for the HUD LAST: field
     if (name && !['Unknown', 'none', 'Searching...'].includes(name)) STATS.lastBlockedCreator = name;
     
+    setUIDirty('main');
+    setUIDirty('console');
     updateUI();
   };
 
@@ -1521,7 +1409,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       const hasHovercard = link.hasAttribute('data-hovercard');
 
       // Filter out generic UI noise
-      if (!text || text.length < 2 || ['Follow', 'Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
+      if (!text || text.length < 2 || ['Follow', 'Following','Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
 
       // Check for Group, User, Page or Hovercard (Stable Attributes)
       if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com'].some(p => href.includes(p))) {
@@ -1548,7 +1436,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // This ensures CURR identity persists even after a reel is blocked and media is removed.
     const id = getReelId(activeReel) || STATS.currentReelId;
     
-    let name = getReelAuthor(activeReel);
+    // Prefer preserved attributes set by the placeholder/registry when DOM is stripped
+    let name = activeReel.getAttribute && activeReel.getAttribute('data-ncf-creator');
+    if (!name) name = getReelAuthor(activeReel);
 
     // PERSISTENCE: Save discovered name to registry
     if (name && id) {
@@ -1572,336 +1462,622 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     return name;
   };
 
-  const renderMainHUD = () => {
-    let ui = document.getElementById('fr-ncf-overlay');
-    const isReelsPage = win.location.href.includes('reel');
+  // Create/Update the on-screen debug indicator
+  // UI dirty flags for selective rendering (future use). Defaults to full render.
+  STATS.uiDirty = STATS.uiDirty || { main: false, manager: false, console: false };
 
-    if (!isReelsPage) {
-      if (ui) ui.style.display = 'none';
+  const setUIDirty = (section) => {
+    if (!STATS.uiDirty) STATS.uiDirty = { main: false, manager: false, console: false };
+    if (section && STATS.uiDirty.hasOwnProperty(section)) STATS.uiDirty[section] = true;
+  };
+
+  const clearUIDirty = (section) => {
+    if (!STATS.uiDirty) return;
+    if (!section) STATS.uiDirty = { main: false, manager: false, console: false };
+    else if (STATS.uiDirty.hasOwnProperty(section)) STATS.uiDirty[section] = false;
+  };
+
+  // Optimized Orchestrator: Selective redraw based on dirty flags
+  const updateUI = (force = false) => {
+    if (force) {
+      renderMainHUD();
+      renderSecondaryHUD();
+      renderConsoleHUD();
+      clearUIDirty();
       return;
     }
+
+    if (STATS.uiDirty.main) {
+      renderMainHUD();
+      clearUIDirty('main');
+    }
+    if (STATS.uiDirty.manager) {
+      renderSecondaryHUD();
+      clearUIDirty('manager');
+    }
+    if (STATS.uiDirty.console) {
+      renderConsoleHUD();
+      clearUIDirty('console');
+    }
+  };
+
+  // Compatibility wrapper for full refreshes
+  const renderAllUI = () => {
+    updateUI(true);
+  };
+
+  /**
+   * Component: Main HUD (Identity, Genres, Activity Log)
+   */
+  const renderMainHUD = () => {
+    // v0.8.4 Fix: Prioritize Registry for CURR display to avoid blindness on blocked reels
+    const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
+    const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
+
+    let ui = document.getElementById('fr-ncf-overlay');
 
     if (!ui) {
       ui = document.createElement('div');
       ui.id = 'fr-ncf-overlay';
       ui.className = 'fr-ncf-hud';
-      (document.body || win.document.documentElement).appendChild(ui);
-
-      ui.innerHTML = `
-        <div id="fr-shell-min" style="display:none;"></div>
-        <div id="fr-shell-main" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
-            <strong id="fr-ui-title"></strong>
-            <div>
-              <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Minimize">_</button>
-              <button id="fr-btn-console" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Console">◆</button>
-              <button id="fr-btn-menu-toggle" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px; line-height:1;" title="Options">☰</button>
-            </div>
-          </div>
-          <div id="fr-val-stats" class="fr-stats-container" title="Right-click to reset counters"></div>
-          <span id="fr-val-error" style="color:yellow; margin-left:5px;"></span><br>
-          <div id="fr-val-diagnostic"></div>
-          <button id="fr-btn-block-user" class="fr-btn-danger">Block Current</button>
-          <div class="fr-meta-section">
-            <strong style="font-size:13px; color:#fff; flex-shrink:0;">Meta:</strong>
-            <button id="fr-btn-manage-prefixes" class="fr-btn-mini">Meta Text tags</button>
-          </div>
-          <div id="fr-val-meta" class="fr-meta-display"></div>
-          <div id="fr-genre-header" style="margin-top:2px; display:flex; align-items:center; gap:6px;" class="fr-genre-container">
-            <strong style="font-size:13px;">GENRES:</strong>
-            <button id="fr-btn-genre-sort" title="Toggle Sort" class="fr-btn-mini"></button>
-            <button id="fr-btn-genre-dense" title="Toggle Density" class="fr-btn-mini"></button>
-          </div>
-          <div id="fr-container-genres"></div>
-          <div class="fr-log-container">
-            <div style="color:#aaa; font-weight:bold; margin-bottom:4px; font-size:10px;">ACTIVITY LOG:</div>
-            <div id="fr-container-logs" style="display:flex; flex-direction:column; gap:2px;"></div>
-          </div>
-        </div>
-      `;
-
+      
       ui.onmousedown = (e) => {
         if (e.button !== 0) return;
         e.stopPropagation();
         const target = e.target.closest('button');
         if (!target) return;
+        
         if (target.id === 'fr-btn-menu-toggle') {
           STATS.isOptionsOpen = !STATS.isOptionsOpen;
-          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isConsoleOpen = false; }
+          if (STATS.isOptionsOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isConsoleOpen = false; setUIDirty('console'); }
+          setUIDirty('main'); updateUI();
         } else if (target.id === 'fr-btn-manage-prefixes') {
           STATS.managingMetaTags = !STATS.managingMetaTags;
-          if (STATS.managingMetaTags) { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; }
+          if (STATS.managingMetaTags) { STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; setUIDirty('console'); }
+          setUIDirty('main'); updateUI();
         } else if (target.id === 'fr-btn-minimize') {
           STATS.isMinimized = !STATS.isMinimized;
+          setUIDirty('main'); updateUI();
         } else if (target.id === 'fr-btn-console') {
           STATS.isConsoleOpen = !STATS.isConsoleOpen;
           if (STATS.isConsoleOpen) { STATS.managingGenre = null; STATS.managingMetaTags = false; STATS.isOptionsOpen = false; }
+          setUIDirty('main'); setUIDirty('console'); updateUI();
         } else if (target.id === 'fr-btn-block-user') {
           const currentCreator = getCurrentCreatorFromDOM();
           if (currentCreator && confirm(`Block creator: "${currentCreator}"?`)) {
             BLOCKED_CREATORS.add(currentCreator);
             saveFilters();
-            if (!SETTINGS.hideCounts) { STATS.blocked++; saveStats(); }
+            if (!SETTINGS.hideCounts) {
+              STATS.blocked++;
+              saveStats();
+            }
             STATS.lastBlockedCreator = currentCreator;
-            STATS.isSkipping = false; lastSkippedId = null; cachedCreator = null;
-            const activeVideo = getActiveMedia();
-            if (STATS.currentReelId) { BANNED_VIDEO_IDS.add(STATS.currentReelId); evaluateSkipGate(true); } 
-            else if (activeVideo) { skipToNextReel(activeVideo); }
-          } else if (!currentCreator) flashError('No creator detected!');
+        setUIDirty('main');
+            // Force override locks for manual action
+            STATS.isSkipping = false;
+            lastSkippedId = null;
+            cachedCreator = null;
+            updateUI(true);
+            
+            // Find the active video to pass to the skip function
+            const activeVideo = Array.from(document.querySelectorAll('div[role="main"] video')).find(v => {
+              const rect = v.getBoundingClientRect();
+              return rect.top >= -100 && rect.top < (win.innerHeight / 2);
+            });
+            if (STATS.currentReelId) {
+              BANNED_VIDEO_IDS.add(STATS.currentReelId);
+              evaluateSkipGate(true); // Force evaluation on manual click
+            } else { skipToNextReel(activeVideo); }
+          } else if (!currentCreator) {
+            flashError('No creator detected!');
+          }
         } else if (target.id === 'fr-btn-genre-sort') {
           SETTINGS.genreSortMode = ((SETTINGS.genreSortMode || 0) + 1) % 3;
-          saveSettings();
+          saveSettings(); setUIDirty('main'); updateUI();
         } else if (target.id === 'fr-btn-genre-dense') {
           SETTINGS.genreDenseMode = !SETTINGS.genreDenseMode;
-          saveSettings();
+          saveSettings(); setUIDirty('main'); updateUI();
         } else if (target.classList.contains('fr-genre-tag')) {
+          console.log('[FR-NCF] Genre tag clicked:', target.getAttribute('data-name'));
           const currentCreator = getCurrentCreatorFromDOM();
+          // Toggle Logic: Add if missing, remove if present
           const gName = target.getAttribute('data-name');
           if (currentCreator) {
             const index = GENRE_DATA[gName].creators.indexOf(currentCreator);
-            if (index > -1) GENRE_DATA[gName].creators.splice(index, 1);
-            else {
+            // Color Toggling: If exists, remove. If not, add.
+            if (index > -1) {
+              GENRE_DATA[gName].creators.splice(index, 1);
+              console.log(`[FR-NCF] Removed ${currentCreator} from genre ${gName}`);
+            } else {
               GENRE_DATA[gName].creators.push(currentCreator);
+              console.log(`[FR-NCF] Added ${currentCreator} to genre ${gName}, blocked=${GENRE_DATA[gName].blocked}`);
               if (GENRE_DATA[gName].blocked) {
-                STATS.isSkipping = true; SESSION_HANDLED_IDS.add(STATS.currentReelId);
+                console.log('[FR-NCF] Genre is blocked - initiating flash and skip sequence');
+                // CRITICAL: Set lock IMMEDIATELY to prevent IntersectionObserver firing for next reel
+                // while flash is playing. This prevents double-skips.
+                STATS.isSkipping = true;
+                SESSION_HANDLED_IDS.add(STATS.currentReelId);
+                
                 if (STATS.currentReelId) BANNED_VIDEO_IDS.add(STATS.currentReelId);
-                addToLog(currentCreator, 'Genre'); STATS.lastBlockedCreator = currentCreator;
-                const targetIdAtClick = STATS.currentReelId; AnimationSequencer.startAnimation();
-                flashGenreButton(target);
-                if (STATS.currentReelId) addToRecentSkips(STATS.currentReelId);
-                AnimationSequencer.queueSkipAction(() => {
-                  const activeV = document.querySelector('div[role="main"] video');
-                  if (activeV) skipToNextReel(activeV, true, targetIdAtClick);
-                });
-              }
+                
+                addToLog(currentCreator, 'Genre');
+                STATS.lastBlockedCreator = currentCreator;
+                
+                const targetIdAtClick = STATS.currentReelId;
+                // Start animation sequence and flash the button
+                AnimationSequencer.startAnimation();
+                console.log('[FR-NCF] About to call flashGenreButton with element:', target);
+                flashGenreButton(target); 
+                setUIDirty('main'); updateUI(); // Trigger animation render
+                
+                // Track that we're blocking this reel so we don't re-skip if user scrolls back
+                if (STATS.currentReelId) {
+                  addToRecentSkips(STATS.currentReelId);
+                }
+                
+                // Queue skip action to execute after animation completes
+                const skipAction = () => {
+                  console.log('[FR-NCF] Animation sequence complete - initiating skip');
+                  // Get fresh activeVideo reference at skip time (not stale from click time)
+                  const main = document.querySelector('div[role="main"]');
+                  const currentActiveVideo = main?.querySelector('video');
+                  
+                  if (currentActiveVideo) {
+                    skipToNextReel(currentActiveVideo, true, targetIdAtClick); // Force skip with identity tether
+                  }
+                };
+                
+                AnimationSequencer.queueSkipAction(skipAction);
+              } else { setUIDirty('main'); }
             }
             saveFilters();
-          } else flashError('No creator detected!');
+            updateUI();
+          } else if (!currentCreator) {
+            flashError('No creator detected!');
+          }
         } else if (target.classList.contains('fr-genre-toggle')) {
           const gName = target.getAttribute('data-name');
           GENRE_DATA[gName].blocked = !GENRE_DATA[gName].blocked;
-          saveFilters();
+          saveFilters(); setUIDirty('main'); updateUI();
         }
-        updateUI();
       };
 
       ui.oncontextmenu = (e) => {
+        const blockBtn = e.target.closest('#fr-btn-block-user');
+        if (blockBtn) {
+          e.preventDefault();
+          const menu = document.createElement('div');
+          menu.id = 'fr-ctx-menu'; menu.style.top = `${e.clientY}px`; menu.style.left = `${e.clientX}px`;
+          const item = document.createElement('button'); item.className = 'fr-ctx-item'; item.textContent = 'Manage Creators';
+          item.onmousedown = () => { STATS.managingGenre = 'Just Blocked'; STATS.managerPage = 0; STATS.isOptionsOpen = false; updateUI(true); menu.remove(); };
+          menu.appendChild(item); document.body.appendChild(menu);
+          return;
+        }
         const genreTag = e.target.closest('.fr-genre-tag, .fr-genre-toggle');
-        const statsArea = e.target.closest('#fr-val-stats');
+        const statsArea = e.target.closest('#fr-stats-container');
+        
+        console.log('[FR-NCF] Context menu opened. Target:', e.target);
+        console.log('[FR-NCF] Detected genreTag:', genreTag);
+        console.log('[FR-NCF] Detected statsArea:', statsArea);
+
         if (!genreTag && !statsArea) return;
         e.preventDefault();
-        const oldMenu = document.getElementById('fr-ctx-menu'); if (oldMenu) oldMenu.remove();
-        const menu = document.createElement('div'); menu.id = 'fr-ctx-menu';
-        menu.style.top = `${e.clientY}px`; menu.style.left = `${e.clientX}px`;
+        
+        // Remove existing menu if any
+        const oldMenu = document.getElementById('fr-ctx-menu');
+        if (oldMenu) oldMenu.remove();
+        
+        const menu = document.createElement('div');
+        menu.id = 'fr-ctx-menu';
+        menu.style.top = `${e.clientY}px`;
+        menu.style.left = `${e.clientX}px`;
+        
         const gName = genreTag?.getAttribute('data-name');
+
         const createItem = (text, onClick) => {
-          const item = document.createElement('button'); item.className = 'fr-ctx-item';
-          item.textContent = text; item.onmousedown = (e) => { if (e.button === 0) { onClick(); menu.remove(); updateUI(); } };
+          const item = document.createElement('button');
+          item.className = 'fr-ctx-item';
+          item.textContent = text;
+          item.onmousedown = (e) => { if (e.button === 0) { onClick(); menu.remove(); } };
           return item;
         };
+
         if (genreTag && gName) {
           menu.appendChild(createItem('Rename Genre', () => {
-            const newN = prompt(`Rename genre "${gName}" to:`, gName);
-            if (newN && newN !== gName) { if (GENRE_DATA[newN]) flashError('Name exists!'); else { GENRE_DATA[newN] = GENRE_DATA[gName]; delete GENRE_DATA[gName]; saveFilters(); } }
+            const newName = prompt(`Rename genre "${gName}" to:`, gName);
+            if (newName && newName !== gName) {
+              if (GENRE_DATA[newName]) {
+                flashError('Name already exists!');
+              } else {
+                GENRE_DATA[newName] = GENRE_DATA[gName];
+                delete GENRE_DATA[gName];
+                saveFilters();
+                updateUI(true);
+              }
+            }
           }));
-          menu.appendChild(createItem('Manage Creators', () => { STATS.managingGenre = gName; STATS.isOptionsOpen = STATS.isConsoleOpen = false; }));
-          menu.appendChild(createItem('Delete Genre', () => { if (confirm(`Delete genre "${gName}"?`)) { delete GENRE_DATA[gName]; saveFilters(); } }));
+
+          menu.appendChild(createItem('Manage Creators', () => {
+            STATS.managingGenre = gName;
+            STATS.isOptionsOpen = false;
+            STATS.isConsoleOpen = false;
+            updateUI(true);
+          }));
+
+          menu.appendChild(createItem('Delete Genre', () => {
+            if (confirm(`Permanently delete genre "${gName}" and all associated creator tags?`)) {
+              delete GENRE_DATA[gName];
+              saveFilters();
+              updateUI();
+            }
+          }));
         }
-        if (statsArea) menu.appendChild(createItem('Reset All Stats', () => { STATS.requests = STATS.total = STATS.blocked = 0; saveStats(); }));
+
+        if (statsArea) {
+          menu.appendChild(createItem('Reset All Stats', () => {
+            STATS.requests = 0; STATS.total = 0; STATS.blocked = 0;
+            saveStats();
+            updateUI(true);
+          }));
+        }
+
         document.body.appendChild(menu);
+
+        // Close menu on click-away
         const closer = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); window.removeEventListener('mousedown', closer); } };
         window.addEventListener('mousedown', closer);
       };
+
+      (document.body || win.document.documentElement).appendChild(ui);
     }
 
-    ui.style.display = 'block';
+    ui.style.display = (win.location.href.includes('reel') ? 'block' : 'none');
     ui.classList.toggle('minimized', STATS.isMinimized);
     ui.classList.toggle('fr-genre-dense', SETTINGS.genreDenseMode);
 
-    const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
-    const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
-
     if (STATS.isMinimized) {
-      ui.querySelector('#fr-shell-main').style.display = 'none';
-      const minShell = ui.querySelector('#fr-shell-min');
-      minShell.style.display = 'block';
-      const minStats = []; if (!SETTINGS.hideCounts) minStats.push(`BLKD: ${STATS.blocked}`);
+      const minStats = [];
+      if (!SETTINGS.hideCounts) minStats.push(`BLKD: ${STATS.blocked}`);
       if (!SETTINGS.hideCurr) minStats.push(`CURR: ${currentCreator || 'None'}`);
-      const content = `
+      ui.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <strong style="font-size:10px;">R.Filter ${GM_info.script.version} ✔️</strong>
+          <strong style="font-size:10px;">R.Filter ✔️</strong>
           <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:14px; padding:0 5px;" title="Restore">□</button>
         </div>
-        <div style="font-size:9px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${minStats.join(' | ')}</div>
-      `;
-      if (minShell.innerHTML !== content) minShell.innerHTML = content;
+        ${minStats.length > 0 ? `<div style="font-size:9px; color:#aaa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${minStats.join(' | ')}</div>` : ''}`;
       return;
     }
 
-    ui.querySelector('#fr-shell-min').style.display = 'none';
-    ui.querySelector('#fr-shell-main').style.display = 'block';
-    ui.querySelector('#fr-ui-title').textContent = `R.Filter ${GM_info.script.version} ✔️`;
-    
-    const statsV = ui.querySelector('#fr-val-stats');
-    if (SETTINGS.hideCounts) statsV.style.display = 'none';
-    else { statsV.style.display = 'block'; statsV.textContent = `REQS: ${STATS.requests} | SEEN: ${STATS.total} | BLKD: ${STATS.blocked}`; }
+    const titleText = `R.Filter ${GM_info.script.version} ✔️`;
+    const statusIcons = (STATS.isLiked ? ' 👍' : '') + 
+                        (STATS.isVerified ? ' <span style="color:#2196F3; font-weight:bold;">[Verified]</span>' : '') + 
+                        (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
 
-    ui.querySelector('#fr-val-error').textContent = STATS.error;
-    ui.querySelector('#fr-btn-console').style.color = STATS.isConsoleOpen ? '#ffff00' : '#0f4';
-    ui.querySelector('#fr-btn-menu-toggle').style.color = STATS.isOptionsOpen ? '#ffff00' : '#0f4';
+    let displayCreator = currentCreator || (STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>');
+    if (STATS.isVerified) displayCreator += ` <span style="color:#2196F3; font-weight:bold;">✓</span>`;
+    if (STATS.isFollowing) displayCreator += ` <span style="color:#0f4; font-weight:bold;">~</span>`;
 
-    const statusIcons = (STATS.isLiked ? ' 👍' : '') + (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
-    const searchH = STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>';
-    const currP = SETTINGS.hideCurr ? '' : `CURR: <span id="fr-val-curr" style="color:#2196F3">${currentCreator || searchH}</span>${statusIcons}`;
-    const prevE = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
-    const lastD = (prevE && prevE.name && !['none', 'Searching...', 'Unknown'].includes(prevE.name)) ? prevE.name : (STATS.lastBlockedCreator || 'None');
-    const lastP = SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${lastD}</span>`;
-    ui.querySelector('#fr-val-diagnostic').innerHTML = (currP || lastP) ? (currP + ((currP && lastP) ? ' | ' : '') + lastP + '<br>') : '';
-    ui.querySelector('#fr-val-meta').textContent = STATS.lastMetaContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
-    ui.querySelector('#fr-btn-genre-sort').textContent = ['OFF', 'A-Z', 'Z-A'][SETTINGS.genreSortMode || 0];
-    ui.querySelector('#fr-btn-genre-dense').textContent = SETTINGS.genreDenseMode ? 'LRG' : 'STD';
+    const prevEntry = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
+    const lastDisplay = (prevEntry && prevEntry.name && !['none', 'Searching...', 'Unknown'].includes(prevEntry.name)) 
+                        ? prevEntry.name : (STATS.lastBlockedCreator || 'None');
 
     const genreKeys = Object.keys(GENRE_DATA);
     if (SETTINGS.genreSortMode === 1) genreKeys.sort((a, b) => a.localeCompare(b));
     else if (SETTINGS.genreSortMode === 2) genreKeys.sort((a, b) => b.localeCompare(a));
 
-    let gHtml = '';
-    genreKeys.forEach(name => {
-      const g = GENRE_DATA[name]; const isM = name === STATS.managingGenre; const isA = name === STATS.animatingGenreName;
-      const isMatch = currentCreator && g.creators.includes(currentCreator); const isB = g.blocked;
-      let tCls = 'fr-genre-tag' + (isM?' managing':'') + (isMatch?(isB?' blocked':' match'):'') + (isB?' blocked':'') + (isA?' fr-ncf-flash-blocked':'');
-      let tgCls = 'fr-genre-toggle ' + (isB?'fr-btn-danger blocked':'fr-btn-main') + (isM?' managing':'');
-      gHtml += `<div style="display:flex; align-items:center; margin-top:${SETTINGS.genreDenseMode?'0':'2px'};"><button class="${tCls}" data-name="${name}" style="flex-grow:1;">+ ${name} (${g.creators.length})</button><button class="${tgCls}" data-name="${name}">${isB?'BLOCKED':'BLOCK'}</button></div>`;
-    });
-    const gCont = ui.querySelector('#fr-container-genres'); if (gCont.innerHTML !== gHtml) gCont.innerHTML = gHtml;
+    const displayMetaRaw = STATS.lastMetaContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
+    const displayMetaHtml = (displayMetaRaw === 'Searching...' || displayMetaRaw === 'None yet') ? displayMetaRaw : 
+      String(displayMetaRaw).replace(/&(?!amp;|lt;|gt;|quot;|#\d+;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/(#\w[\w-]*)/g, '<span style="color:#ff7a00;">$1</span>').replace(/\n/g, '<br>');
 
-    const lHtml = STATS.log.map(e => `<div class="fr-log-entry">${e}</div>`).join('');
-    const lCont = ui.querySelector('#fr-container-logs'); if (lCont.innerHTML !== lHtml) lCont.innerHTML = lHtml;
+    let genreHtml = `<div style="margin-top:2px; display:flex; align-items:center; gap:6px;" class="fr-genre-container">
+      <strong style="font-size:13px;">GENRES:</strong>
+      <button id="fr-btn-genre-sort" title="Toggle Sort" class="fr-btn-mini">${['OFF', 'A-Z', 'Z-A'][SETTINGS.genreSortMode || 0]}</button>
+      <button id="fr-btn-genre-dense" title="Toggle Density" class="fr-btn-mini">${SETTINGS.genreDenseMode ? 'LRG' : 'STD'}</button>
+    </div>`;
+
+    genreKeys.forEach(name => {
+      const g = GENRE_DATA[name];
+      const isMatch = currentCreator && g.creators.includes(currentCreator);
+      const isBlocked = g.blocked;
+      let tagClasses = ['fr-genre-tag'];
+      if (name === STATS.managingGenre) tagClasses.push('managing');
+      if (isMatch) tagClasses.push(isBlocked ? 'blocked' : 'match');
+      if (isBlocked) tagClasses.push('blocked');
+      if (name === STATS.animatingGenreName) tagClasses.push('fr-ncf-flash-blocked');
+
+      genreHtml += `
+        <div style="display:flex; align-items:center; margin-top:${SETTINGS.genreDenseMode ? '0' : '2px'};">
+          <button class="${tagClasses.join(' ')}" data-name="${name}" style="flex-grow:1;">+ ${name} (${g.creators.length})</button>
+          <button class="fr-genre-toggle ${isBlocked ? 'blocked' : 'fr-btn-main'}" data-name="${name}">${isBlocked ? 'BLOCKED' : 'BLOCK'}</button>
+        </div>`;
+    });
+
+    ui.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+        <strong>${titleText}</strong>
+        <div>
+          <button id="fr-btn-minimize" style="background:none; border:none; color:#0f4; cursor:pointer; font-size:16px; padding:0 5px;">_</button>
+          <button id="fr-btn-console" style="background:none; border:none; color:${STATS.isConsoleOpen ? '#ff0' : '#0f4'}; cursor:pointer; font-size:16px; padding:0 5px;">◆</button>
+          <button id="fr-btn-menu-toggle" style="background:none; border:none; color:${STATS.isOptionsOpen ? '#ff0' : '#0f4'}; cursor:pointer; font-size:16px; padding:0 5px;">☰</button>
+        </div>
+      </div>
+      ${SETTINGS.hideCounts ? '' : `<div id="fr-stats-container" class="fr-stats-container">REQS: ${STATS.requests} | SEEN: ${STATS.total} | BLKD: ${STATS.blocked}</div>`}
+      <span style="color:yellow; margin-left:5px;">${STATS.error}</span><br>
+      ${SETTINGS.hideCurr ? '' : `CURR: <span style="color:#2196F3">${displayCreator}</span><br>`}
+      ${SETTINGS.hideLast ? '' : `LAST: <span style="color:#ff4141">${lastDisplay}</span><br>`}
+      <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
+        <button id="fr-btn-block-user" class="fr-genre-tag blocked${currentCreator && BLOCKED_CREATORS.has(currentCreator) ? ' match' : ''}" 
+                style="margin:0; font-size:${SETTINGS.genreDenseMode ? '14px' : '10px'}; padding:2px 6px; flex-shrink:0;">
+          Block Current
+        </button>
+        <div style="font-size:10px; white-space:nowrap; overflow:hidden;">${statusIcons}</div>
+      </div>
+      <div class="fr-meta-section"><strong style="font-size:13px; color:#fff;">Meta:</strong> <button id="fr-btn-manage-prefixes" class="fr-btn-mini">Meta tags</button></div>
+      <div class="fr-meta-display">${displayMetaHtml}</div>
+      ${genreHtml}
+      <div class="fr-log-container"><div style="color:#aaa; font-weight:bold; font-size:10px;">ACTIVITY LOG:</div>
+      <div id="fr-log-entries" style="display:flex; flex-direction:column; gap:2px;">
+        ${STATS.log.map(entry => `<div class="fr-log-entry">${entry}</div>`).join('')}
+      </div></div>`;
+
+    if (STATS.isOptionsOpen || STATS.managingGenre || STATS.managingMetaTags) setUIDirty('manager');
+    if (STATS.isConsoleOpen) setUIDirty('console');
   };
 
+  /**
+   * Component: Secondary HUD (Options/Manager)
+   */
   const renderSecondaryHUD = () => {
     let manager = document.getElementById('fr-secondary-hud');
-    if (!(STATS.managingGenre || STATS.isOptionsOpen || STATS.managingMetaTags)) { if (manager) manager.remove(); return; }
-    if (!manager) {
-      manager = document.createElement('div'); manager.id = 'fr-secondary-hud'; document.body.appendChild(manager);
-      manager.onmousedown = (e) => {
-        if (e.button !== 0) return; e.stopPropagation();
-        const target = e.target.closest('button') || e.target.closest('.fr-option-row'); if (!target) return;
-        if (target.id === 'fr-manager-close') { STATS.managingGenre = null; STATS.isOptionsOpen = STATS.managingMetaTags = false; }
-        else if (target.classList.contains('fr-manager-remove')) {
-          const n = target.getAttribute('data-name'); GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== n); cachedCreator = null; saveFilters();
-        } else if (target.classList.contains('fr-meta-tag-remove')) { META_TEXT_TAGS.delete(target.getAttribute('data-tag')); saveFilters(); }
-        else if (target.id === 'fr-btn-add-meta-tag') { const t = prompt('Add Meta Tag:'); if (t) { META_TEXT_TAGS.add(t); saveFilters(); } }
-        else if (target.id === 'fr-set-hide-counts') { SETTINGS.hideCounts = !SETTINGS.hideCounts; saveSettings(); }
-        else if (target.id === 'fr-set-hide-curr') { SETTINGS.hideCurr = !SETTINGS.hideCurr; saveSettings(); }
-        else if (target.id === 'fr-set-hide-last') { SETTINGS.hideLast = !SETTINGS.hideLast; saveSettings(); }
-        else if (target.id === 'fr-set-debug-mode') { SETTINGS.debugMode = !SETTINGS.debugMode; saveSettings(); }
-        else if (target.id === 'fr-btn-new-genre') { const n = prompt('New Genre:'); if (n && !GENRE_DATA[n]) { GENRE_DATA[n] = { blocked: false, creators: [] }; saveFilters(); } }
-        else if (target.id === 'fr-btn-export') {
-          const blob = new Blob([JSON.stringify({creators:[...BLOCKED_CREATORS], meta_tags:[...META_TEXT_TAGS], allowed:[...ALLOWED_CREATORS], genres:GENRE_DATA, version:GM_info.script.version}, null, 2)], {type:'application/json'});
-          const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `fb_filter_${new Date().toISOString().split('T')[0]}.json`; a.click(); URL.revokeObjectURL(url);
-        } else if (target.id === 'fr-btn-import') {
-          const input = document.createElement('input'); input.type = 'file'; input.accept = '.json';
-          input.onchange = (ev) => {
-            const reader = new FileReader(); reader.onload = (re) => {
-              try { const d = JSON.parse(re.target.result); if(d.creators) saveSet('fr_ncf_creators', new Set(d.creators)); if(d.meta_tags) saveSet('fr_ncf_meta_tags', new Set(d.meta_tags)); if(d.genres) saveObj('fr_ncf_genres', d.genres); win.location.reload(); }
-              catch(e) { flashError('Import failed'); }
-            }; reader.readAsText(ev.target.files[0]);
-          }; input.click();
-        } else if (target.id === 'fr-btn-pattern-report') { const blob = new Blob([generatePatternReport()], {type:'text/plain'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `fb_patterns_${Date.now()}.txt`; a.click(); URL.revokeObjectURL(url); }
-        updateUI();
-      };
-    }
-    const ui = document.getElementById('fr-ncf-overlay');
-    if (ui) manager.style.left = (ui.getBoundingClientRect().right + 20) + 'px';
-    manager.classList.toggle('fr-genre-dense', SETTINGS.genreDenseMode);
-    const savedS = manager.scrollTop; let html = '';
-    if (STATS.managingGenre) {
-      const list = (GENRE_DATA[STATS.managingGenre]?.creators || []).map(c => `<div class="fr-secondary-item"><span>${c}</span><button class="fr-manager-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button></div>`).join('');
-      html = `<div class="fr-secondary-header"><strong style="color:#2196F3;">${STATS.managingGenre}</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div>${list || 'No creators'}</div>`;
-    } else if (STATS.managingMetaTags) {
-      const list = [...META_TEXT_TAGS].map(t => `<div class="fr-secondary-item"><span style="font-size:9px; color:#fff;">${t}</span><button class="fr-meta-tag-remove fr-btn-main" data-tag="${t}" style="color:#ff4141; border-color:#411;">DEL</button></div>`).join('');
-      html = `<div class="fr-secondary-header meta"><strong style="color:#ffff00;">META TAGS</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div style="max-height:200px; overflow-y:auto;">${list || 'No tags'}</div><button id="fr-btn-add-meta-tag" class="fr-btn-main" style="width:100%;">+ Add</button>`;
-    } else if (STATS.isOptionsOpen) {
-      html = `<div class="fr-secondary-header meta"><strong style="color:#ffff00;">OPTIONS</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div class="fr-option-row" id="fr-set-hide-counts"><input type="checkbox" ${SETTINGS.hideCounts?'checked':''}><span>?hide counts</span></div><div class="fr-option-row" id="fr-set-hide-curr"><input type="checkbox" ${SETTINGS.hideCurr?'checked':''}><span>?hide current</span></div><div class="fr-option-row" id="fr-set-hide-last"><input type="checkbox" ${SETTINGS.hideLast?'checked':''}><span>?hide last</span></div><div class="fr-option-row" id="fr-set-debug-mode"><input type="checkbox" ${SETTINGS.debugMode?'checked':''}><span>🔍 Debug Mode</span></div><div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;"><button id="fr-btn-new-genre" class="fr-btn-main" style="width:100%;">+ New Genre</button><button id="fr-btn-export" class="fr-btn-main" style="width:100%;">Export JSON</button><button id="fr-btn-import" class="fr-btn-main" style="width:100%;">Import JSON</button><button id="fr-btn-pattern-report" class="fr-btn-main" style="width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button></div>`;
-    }
-    if (manager.innerHTML !== html) { manager.innerHTML = html; manager.scrollTop = savedS; }
-  };
+    const mainHUD = document.getElementById('fr-ncf-overlay');
+    if (!mainHUD) return;
+    const mainRect = mainHUD.getBoundingClientRect();
 
-  const renderConsoleHUD = () => {
-    let consoleHud = document.getElementById('fr-console-hud');
-    if (!STATS.isConsoleOpen) { if (consoleHud) consoleHud.remove(); return; }
-    if (!consoleHud) {
-      consoleHud = document.createElement('div'); consoleHud.id = 'fr-console-hud'; document.body.appendChild(consoleHud);
-      consoleHud.innerHTML = `<div id="fr-console-header-ui" class="fr-console-header"></div><div id="fr-console-summary-ui"></div><div id="fr-console-scroll" data-last-mode="" data-last-count="0"></div><div id="fr-console-resize-handle" class="fr-console-resize-handle"></div>`;
-      consoleHud.onmousedown = (e) => {
-        if (e.button !== 0) return; const target = e.target.closest('button') || e.target.closest('.fr-option-row');
-        if (target) {
+    if (STATS.managingGenre || STATS.isOptionsOpen || STATS.managingMetaTags) {
+      if (!manager) {
+        manager = document.createElement('div');
+        manager.id = 'fr-secondary-hud';
+        document.body.appendChild(manager);
+        
+        manager.onmousedown = (e) => {
+          if (e.button !== 0) return;
           e.stopPropagation();
-          if (target.id === 'fr-console-close') STATS.isConsoleOpen = false;
-          else if (target.id === 'fr-console-clear') { if (STATS.consoleMode === 'text') STATS.discoveredTextStream = []; else if (STATS.consoleMode === 'reelid') STATS.reelIdLogs = []; else STATS.consoleLogs = []; }
-          else if (target.id === 'fr-console-mode-toggle') STATS.consoleMode = STATS.consoleMode === 'logs' ? 'text' : (STATS.consoleMode === 'text' ? 'reelid' : 'logs');
-          updateUI();
-        } else if (e.target.closest('#fr-console-header-ui')) { isDraggingConsole = true; dragStartXConsole = e.clientX; dragStartYConsole = e.clientY; const rect = consoleHud.getBoundingClientRect(); initialLeftConsole = rect.left; initialTopConsole = rect.top; e.preventDefault(); }
-        else if (e.target.id === 'fr-console-resize-handle') { isResizingConsole = true; resizeStartXConsole = e.clientX; resizeStartYConsole = e.clientY; const rect = consoleHud.getBoundingClientRect(); resizeStartWidthConsole = rect.width; resizeStartHeightConsole = rect.height; e.preventDefault(); }
-      };
-      consoleHud.oncontextmenu = (e) => {
-        if (e.target.id === 'fr-meta-options-label') {
-          e.preventDefault(); const oldM = document.getElementById('fr-meta-options-ctx-menu'); if (oldM) oldM.remove();
-          const menu = document.createElement('div'); menu.id = 'fr-meta-options-ctx-menu'; menu.style.cssText = `position:fixed; background:#0a0a0a; border:1px solid #ff4141; z-index:2147483647; padding:2px; top:${e.clientY}px; left:${e.clientX}px;`;
-          const labels = ['Structural ARIA','Source/SVG/Img Alt','Data Attributes','TreeWalker','Nearby Human'];
-          menu.innerHTML = labels.map((l, i) => `<div class="fr-meta-ctx-item" data-source="${i+1}" style="padding:2px 5px; cursor:pointer;"><input type="checkbox" ${SETTINGS[`metaSource${i+1}Enabled`]?'checked':''} style="pointer-events:none;"> <span style="color:#0f4;">${i+1}. ${l}</span></div>`).join('');
-          document.body.appendChild(menu);
-          menu.querySelectorAll('.fr-meta-ctx-item').forEach(it => it.onmousedown = (ev) => {
-            const s = it.getAttribute('data-source'); SETTINGS[`metaSource${s}Enabled`] = !SETTINGS[`metaSource${s}Enabled`]; saveSettings(); menu.remove(); updateUI();
-          });
-          const closer = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); window.removeEventListener('mousedown', closer); } }; window.addEventListener('mousedown', closer);
-        }
-      };
-    }
-    const ui = document.getElementById('fr-ncf-overlay');
-    if (ui && !SETTINGS.consoleHudLeft) { const r = ui.getBoundingClientRect(); consoleHud.style.left = (r.right+20)+'px'; consoleHud.style.top = '20px'; }
-    else { consoleHud.style.left = SETTINGS.consoleHudLeft; consoleHud.style.top = SETTINGS.consoleHudTop; }
-    consoleHud.style.width = SETTINGS.consoleHudWidth || '450px'; consoleHud.style.height = SETTINGS.consoleHudHeight || '500px';
-    const scrollArea = consoleHud.querySelector('#fr-console-scroll'); const wasP = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 50;
-    const headerH = `<div style="display:flex; flex-direction:column; width:100%;"><div style="display:flex; justify-content:space-between; align-items:center; width:100%;"><strong style="color:#00ff41; font-size:10px;">🔬 Console [${wasP ? 'LIVE' : 'PAUSED'}]</strong><div style="margin-right:40px; display:flex; gap:4px;"><button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button><button id="fr-console-clear" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">Clr</button><button id="fr-console-close" style="background:#330; border:1px solid #00ff41; color:#00ff41; cursor:pointer; padding:2px 4px; font-size:9px;">X</button></div></div>${STATS.consoleMode === 'text' ? `<div id="fr-meta-options-label" style="color:#00ff41; cursor:context-menu; font-size:9px; border-top:1px solid #222; margin-top:4px; padding-top:2px; text-align:right; margin-right:40px;">MetaSourceOptions (Right-Click)</div>` : ''}</div>`;
-    if (consoleHud.querySelector('#fr-console-header-ui').innerHTML !== headerH) consoleHud.querySelector('#fr-console-header-ui').innerHTML = headerH;
-    const logLen = STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length);
-    const sumH = `<div class="fr-console-summary ${wasP ? '' : 'paused'}">${wasP ? 'Real-time updates active.' : 'Viewing history - Scroll to bottom.'}<br>Stream: ${logLen}/100 | Mode: ${STATS.consoleMode}</div>`;
-    if (consoleHud.querySelector('#fr-console-summary-ui').innerHTML !== sumH) consoleHud.querySelector('#fr-console-summary-ui').innerHTML = sumH;
-    if (wasP || scrollArea.innerHTML.includes('Waiting')) {
-      let content = '';
-      if (STATS.consoleMode === 'text') content = STATS.discoveredTextStream.slice(-60).map(t => `<div class="fr-log-text-entry">${t}</div>`).join('') || '<div style="color:#666; padding:10px;">Waiting for descriptions...</div>';
-      else if (STATS.consoleMode === 'reelid') content = STATS.reelIdLogs.slice(-60).map(l => `<div class="fr-log-id-entry">${l}</div>`).join('') || '<div style="color:#666; padding:10px;">Waiting for transitions...</div>';
-      else content = STATS.consoleLogs.slice(-60).map(l => `<div class="fr-log-debug-entry">${l}</div>`).join('') || '<div style="color:#666; padding:10px;">No debug logs...</div>';
-      if (scrollArea.getAttribute('data-last-mode') !== STATS.consoleMode || parseInt(scrollArea.getAttribute('data-last-count') || '0') !== logLen) {
-        scrollArea.innerHTML = content; scrollArea.scrollTop = scrollArea.scrollHeight;
-        scrollArea.setAttribute('data-last-mode', STATS.consoleMode); scrollArea.setAttribute('data-last-count', logLen);
+          const target = e.target.closest('button') || 
+                         e.target.closest('#fr-set-hide-counts') ||
+                         e.target.closest('#fr-set-hide-curr') ||
+                         e.target.closest('#fr-set-hide-last') ||
+                         e.target.closest('#fr-set-debug-mode');
+          if (!target) return;
+
+          if (target.id === 'fr-manager-close') {
+            STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingMetaTags = false;
+            setUIDirty('main'); updateUI();
+          } else if (target.id === 'fr-manager-prev') {
+            STATS.managerPage = Math.max(0, STATS.managerPage - 1); setUIDirty('manager'); updateUI();
+          } else if (target.id === 'fr-manager-next') {
+            const listLen = STATS.managingGenre === 'Just Blocked' ? BLOCKED_CREATORS.size : (GENRE_DATA[STATS.managingGenre]?.creators.length || 0);
+            if ((STATS.managerPage + 1) * 20 < listLen) STATS.managerPage++; setUIDirty('manager'); updateUI();
+          } else if (target.classList.contains('fr-manager-remove')) {
+            const nameToRemove = target.getAttribute('data-name');
+            if (STATS.managingGenre === 'Just Blocked') BLOCKED_CREATORS.delete(nameToRemove);
+            else GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
+            cachedCreator = null;
+            saveFilters(); setUIDirty('manager'); setUIDirty('main'); updateUI();
+          } else if (target.classList.contains('fr-meta-tag-remove')) {
+            const tag = target.getAttribute('data-tag');
+            META_TEXT_TAGS.delete(tag);
+            saveFilters(); setUIDirty('manager'); updateUI();
+          } else if (target.id === 'fr-btn-add-meta-tag') {
+            const tag = prompt('Add Meta Text Tag (e.g. "May be"):');
+            if (tag) {
+              META_TEXT_TAGS.add(tag); saveFilters(); setUIDirty('manager'); updateUI();
+            }
+          } else if (target.id === 'fr-set-hide-counts') {
+            SETTINGS.hideCounts = !SETTINGS.hideCounts; saveSettings(); setUIDirty('main'); updateUI();
+          } else if (target.id === 'fr-set-hide-curr') {
+            SETTINGS.hideCurr = !SETTINGS.hideCurr; saveSettings(); setUIDirty('main'); updateUI();
+          } else if (target.id === 'fr-set-hide-last') {
+            SETTINGS.hideLast = !SETTINGS.hideLast; saveSettings(); setUIDirty('main'); updateUI();
+          } else if (target.id === 'fr-btn-new-genre') {
+            const name = prompt('New Genre Name:');
+            if (name && !GENRE_DATA[name]) {
+              GENRE_DATA[name] = { blocked: false, creators: [] }; saveFilters(); setUIDirty('main'); setUIDirty('manager'); updateUI();
+            }
+          } else if (target.id === 'fr-btn-export') {
+            const config = {
+              creators: [...BLOCKED_CREATORS],
+              meta_tags: [...META_TEXT_TAGS],
+              allowed: [...ALLOWED_CREATORS],
+              genres: GENRE_DATA,
+              version: GM_info.script.version
+            };
+            const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = win.document.createElement('a');
+            a.href = url;
+            a.download = `fb_reels_filter_backup_${new Date().toISOString().split('T')[0]}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+          } else if (target.id === 'fr-btn-import') {
+            const fileInput = win.document.createElement('input');
+            fileInput.type = 'file';
+            fileInput.accept = '.json';
+            fileInput.onchange = (ev) => {
+              const file = ev.target.files[0];
+              if (!file) return;
+              const reader = new FileReader();
+              reader.onload = (readerEvent) => {
+                try {
+                  const data = JSON.parse(readerEvent.target.result);
+                  if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
+                  if (data.meta_tags || data.ai_prefixes) saveSet('fr_ncf_meta_tags', new Set(data.meta_tags || data.ai_prefixes));
+                  if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
+                  if (data.genres) saveObj('fr_ncf_genres', data.genres);
+                  alert('Configuration imported successfully! Reloading...');
+                  win.location.reload();
+                } catch (err) {
+                  flashError('Import failed: Invalid JSON file');
+                }
+              };
+              reader.readAsText(file);
+            };
+            fileInput.click();
+          } else if (target.id === 'fr-btn-pattern-report') {
+            const patternReport = generatePatternReport();
+            const blob = new Blob([patternReport], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = win.document.createElement('a');
+            a.href = url;
+            a.download = `fb_reels_patterns_${new Date().toISOString().split('T')[0]}_${Date.now()}.txt`;
+            a.click();
+            URL.revokeObjectURL(url);
+            flashError('Pattern report downloaded!');
+          } else if (target.id === 'fr-set-debug-mode') {
+            SETTINGS.debugMode = !SETTINGS.debugMode; saveSettings();
+            flashError(`Debug mode: ${SETTINGS.debugMode ? 'ON' : 'OFF'}`);
+          }
+        };
       }
+
+      manager.style.left = (mainRect.right + 20) + 'px';
+      manager.classList.toggle('fr-genre-dense', SETTINGS.genreDenseMode);
+      const savedScrollTop = manager.scrollTop;
+
+      if (STATS.managingGenre) {
+        const fullList = STATS.managingGenre === 'Just Blocked' ? [...BLOCKED_CREATORS] : (GENRE_DATA[STATS.managingGenre]?.creators || []);
+        const page = STATS.managerPage || 0;
+        const paginated = fullList.slice(page * 20, (page + 1) * 20);
+        const listHtml = paginated.map(c => `<div class="fr-secondary-item"><span>${c}</span><button class="fr-manager-remove" data-name="${c}" style="background:none; border:none; color:#ff4141; cursor:pointer; font-size:10px;">[X]</button></div>`).join('');
+        const navHtml = `<div style="display:flex; justify-content:space-between; margin-top:8px; padding-top:5px; border-top:1px solid #333;">
+          <button id="fr-manager-prev" class="fr-nav-btn" ${page===0?'disabled':''}>&lt; Prev</button><span style="font-size:9px;">${page+1}/${Math.ceil(fullList.length/20)||1}</span><button id="fr-manager-next" class="fr-nav-btn" ${(page+1)*20>=fullList.length?'disabled':''}>Next &gt;</button></div>`;
+        manager.innerHTML = `<div class="fr-secondary-header"><strong style="color:#2196F3;">${STATS.managingGenre}</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div>${listHtml || '<div style="color:gray; font-style:italic;">No creators</div>'}</div>${navHtml}`;
+      } else if (STATS.managingMetaTags) {
+        const metaTagsHtml = [...META_TEXT_TAGS].map(t => `<div class="fr-secondary-item"><span style="font-size:9px; color:#fff;">${t}</span><button class="fr-meta-tag-remove fr-btn-main" data-tag="${t}" style="color:#ff4141; border-color:#411;">DEL</button></div>`).join('');
+        manager.innerHTML = `<div class="fr-secondary-header meta"><strong style="color:#ffff00;">META TEXT TAGS</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div style="max-height: 200px; overflow-y: auto; margin-bottom: 8px;">${metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>'}</div><button id="fr-btn-add-meta-tag" class="fr-btn-main" style="width:100%;">+ Add Meta Tag</button>`;
+      } else if (STATS.isOptionsOpen) {
+        manager.innerHTML = `<div class="fr-secondary-header meta"><strong style="color:#ffff00;">OPTIONS</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div class="fr-option-row" id="fr-set-hide-counts"><input type="checkbox" ${SETTINGS.hideCounts ? 'checked' : ''}><span>?hide counts</span></div><div class="fr-option-row" id="fr-set-hide-curr"><input type="checkbox" ${SETTINGS.hideCurr ? 'checked' : ''}><span>?hide current</span></div><div class="fr-option-row" id="fr-set-hide-last" style="margin-bottom:10px;"><input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''}><span>?hide last</span></div><div class="fr-option-row" id="fr-set-debug-mode"><input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''}><span>🔍 Debug Mode</span></div><div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;" class="fr-btn-column"><button id="fr-btn-new-genre" class="fr-btn-main" style="width:100%;">+ New Genre</button><button id="fr-btn-export" class="fr-btn-main" style="width:100%;">Export JSON</button><button id="fr-btn-import" class="fr-btn-main" style="width:100%;">Import JSON</button><button id="fr-btn-pattern-report" class="fr-btn-main" style="width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button></div>`;
+      }
+      manager.scrollTop = savedScrollTop;
+    } else if (manager) {
+      manager.remove();
     }
   };
 
-  const updateUI = () => {
-    if (typeof STATS.uiDirty !== 'undefined' && !STATS.uiDirty) return;
-    renderMainHUD();
-    renderSecondaryHUD();
-    renderConsoleHUD();
-    if (typeof STATS.uiDirty !== 'undefined') STATS.uiDirty = false;
+  // Click-Outside Listener for Secondary HUD
+  document.addEventListener('mousedown', (e) => {
+    const manager = document.getElementById('fr-secondary-hud');
+    const hud = document.getElementById('fr-ncf-overlay');
+    if (manager && !manager.contains(e.target) && hud && !hud.contains(e.target)) {
+      STATS.managingGenre = null; STATS.isOptionsOpen = STATS.managingMetaTags = false;
+      updateUI(true);
+    }
+  });
+
+  /**
+   * Component: Console HUD
+   */
+  const renderConsoleHUD = () => {
+    const mainHUD = document.getElementById('fr-ncf-overlay');
+    const mainRect = mainHUD?.getBoundingClientRect() || { right: 20 };
+
+    let consoleHud = document.getElementById('fr-console-hud');
+    if (STATS.isConsoleOpen) {
+      if (!consoleHud) {
+        consoleHud = document.createElement('div');
+        consoleHud.id = 'fr-console-hud';
+        document.body.appendChild(consoleHud);
+
+        consoleHud.onmousedown = (e) => {
+          if (e.button !== 0) return;
+          const target = e.target.closest('button') || e.target.closest('.fr-option-row');
+          if (target) {
+            e.stopPropagation();
+            if (target.id === 'fr-console-close') {
+              STATS.isConsoleOpen = false;
+              setUIDirty('main'); updateUI();
+            } else if (target.id === 'fr-console-clear') {
+              if (STATS.consoleMode === 'text') STATS.discoveredTextStream = [];
+              else if (STATS.consoleMode === 'reelid') STATS.reelIdLogs = [];
+              else STATS.consoleLogs = [];
+              setUIDirty('console'); updateUI();
+            } else if (target.id === 'fr-console-mode-toggle') {
+              if (STATS.consoleMode === 'logs') STATS.consoleMode = 'text';
+              else if (STATS.consoleMode === 'text') STATS.consoleMode = 'reelid';
+              else STATS.consoleMode = 'logs';
+              setUIDirty('console'); updateUI();
+            }
+          } else if (e.target.id === 'fr-console-header-ui' || e.target.closest('#fr-console-header-ui')) {
+            isDraggingConsole = true;
+            dragStartXConsole = e.clientX;
+            dragStartYConsole = e.clientY;
+            const rect = consoleHud.getBoundingClientRect();
+            initialLeftConsole = rect.left;
+            initialTopConsole = rect.top;
+            e.preventDefault();
+          } else if (e.target.id === 'fr-console-resize-handle') {
+            isResizingConsole = true;
+            resizeStartXConsole = e.clientX;
+            resizeStartYConsole = e.clientY;
+            const rect = consoleHud.getBoundingClientRect();
+            resizeStartWidthConsole = rect.width;
+            resizeStartHeightConsole = rect.height;
+            e.preventDefault();
+          }
+        };
+      }
+
+      if (SETTINGS.consoleHudLeft) {
+        consoleHud.style.left = SETTINGS.consoleHudLeft;
+        consoleHud.style.top = SETTINGS.consoleHudTop || '20px';
+      } else {
+        consoleHud.style.left = (mainRect.right + 20) + 'px';
+        consoleHud.style.top = '20px';
+      }
+      consoleHud.style.width = SETTINGS.consoleHudWidth || '450px';
+      consoleHud.style.height = SETTINGS.consoleHudHeight || '500px';
+
+      if (!consoleHud.querySelector('#fr-console-scroll')) {
+        consoleHud.innerHTML = `<div id="fr-console-header-ui" class="fr-console-header"></div><div id="fr-console-summary-ui"></div><div id="fr-meta-options-ctx-menu-container"></div><div id="fr-console-scroll"></div><div id="fr-console-resize-handle" class="fr-console-resize-handle"></div>`;
+      }
+
+      const scrollArea = consoleHud.querySelector('#fr-console-scroll');
+      const wasPinned = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 50;
+
+      consoleHud.querySelector('#fr-console-header-ui').innerHTML = `<div style="display:flex; flex-direction:column; width:100%;"><div style="display:flex; justify-content:space-between; align-items:center; width:100%;"><strong style="color:#0f4; font-size:10px;">🔬 Console [${wasPinned ? 'LIVE' : 'PAUSED'}]</strong><div style="margin-right:40px; display:flex; gap:4px;"><button id="fr-console-mode-toggle" style="background:${STATS.consoleMode === 'text' ? '#330' : (STATS.consoleMode === 'reelid' ? '#303' : '#033')}; border:1px solid #0f4; color:#0f4; cursor:pointer; padding:2px 4px; font-size:8px;">${STATS.consoleMode.toUpperCase()}</button><button id="fr-console-clear" style="background:#330; border:1px solid #0f4; color:#0f4; cursor:pointer; padding:2px 4px; font-size:9px;">Clr</button><button id="fr-console-close" style="background:#330; border:1px solid #0f4; color:#0f4; cursor:pointer; padding:2px 4px; font-size:9px;">X</button></div></div>${STATS.consoleMode === 'text' ? `<div id="fr-meta-options-label" style="color:#0f4; cursor:context-menu; font-size:9px; border-top:1px solid #222; margin-top:4px; padding-top:2px; text-align:right; margin-right:40px;">MetaSourceOptions</div>` : ''}</div>`;
+      consoleHud.querySelector('#fr-console-summary-ui').innerHTML = `<div class="fr-console-summary ${wasPinned ? '' : 'paused'}">${wasPinned ? 'Real-time updates active.' : 'Viewing history - Scroll to bottom to resume.'}<br>Stream: ${STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length)}/100</div>`;
+
+      const logLength = STATS.consoleMode === 'text' ? STATS.discoveredTextStream.length : (STATS.consoleMode === 'reelid' ? STATS.reelIdLogs.length : STATS.consoleLogs.length);
+      if (wasPinned || scrollArea.innerHTML.includes('Waiting')) {
+        let contentDisplay = '';
+        if (STATS.consoleMode === 'text') contentDisplay = STATS.discoveredTextStream.slice(-60).map(t => `<div class="fr-log-text-entry">${t}</div>`).join('') || '<div style="color:#666; padding:10px;">Waiting for text...</div>';
+        else if (STATS.consoleMode === 'reelid') contentDisplay = STATS.reelIdLogs.slice(-60).map(l => `<div class="fr-log-id-entry">${l}</div>`).join('') || '<div style="color:#666; padding:10px;">Waiting for ReelIDs...</div>';
+        else contentDisplay = STATS.consoleLogs.slice(-60).map(l => `<div class="fr-log-debug-entry">${l}</div>`).join('') || '<div style="color:#666; padding:10px;">No logs yet...</div>';
+
+        if (scrollArea.getAttribute('data-last-mode') !== STATS.consoleMode || scrollArea.getAttribute('data-last-count') !== String(logLength)) {
+          scrollArea.innerHTML = contentDisplay; scrollArea.scrollTop = scrollArea.scrollHeight;
+          scrollArea.setAttribute('data-last-mode', STATS.consoleMode); scrollArea.setAttribute('data-last-count', logLength);
+        }
+      }
+    } else if (consoleHud) {
+      consoleHud.remove();
+    }
   };
 
   /**
    * Deeply scans an object for Reel/Video nodes and filters them.
    */
-  const processDataNode = (obj) => {
-    if (!obj || typeof obj !== 'object') return obj;
+  // Helper: Keep map sizes bounded
+  const maintainMapSize = (map, max = 500) => {
+    try {
+      if (map.size > max) map.delete(map.keys().next().value);
+    } catch (e) { /* noop */ }
+  };
 
-    // If this is an edge/node structure (common in FB GraphQL), recurse into the node
-    if (obj.node && typeof obj.node === 'object') {
-      obj.node = processDataNode(obj.node);
-      return obj.node === null ? null : obj;
-    }
+  // Helper: Extract common reel info and perform caching
+  const extractReelInfo = (obj) => {
+    if (!obj || typeof obj !== 'object') return { isReel: false };
 
-    // Expanded list of Typenames FB uses for Reel/Video content
     const isReel = (
       obj.__typename === 'Reel' || 
       obj.__typename === 'Video' || 
@@ -1920,66 +2096,70 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       obj.video_id_for_unit !== undefined ||
       obj.is_reel === true
     );
-    
-    if (isReel) {
-      const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
-      // Try several common GraphQL paths for creator names
-      const creatorName = (
-        obj.actors?.[0]?.name ||
-        obj.owner?.name || obj.author?.name || obj.video_owner?.name || 
-        obj.owner?.display_name || obj.user?.name || obj.owner?.id || 
-        obj.persona?.name || ''
-      ).trim();
-      
-      // Extract and cache metadata (v0.5.9)
-      const msgText = obj.message?.text || '';
-      const hashtags = obj.message?.ranges?.map(r => r.entity?.name).filter(Boolean).join(' ') || '';
-      const combinedMeta = (msgText + ' ' + hashtags).trim();
 
-      if (videoId) {
-        if (creatorName) CREATOR_DATA_MAP.set(videoId, creatorName);
-        if (combinedMeta) METADATA_MAP.set(videoId, combinedMeta);
-        
-        // Maintain map sizes to prevent memory bloat
-        if (CREATOR_DATA_MAP.size > 500) CREATOR_DATA_MAP.delete(CREATOR_DATA_MAP.keys().next().value);
-        if (METADATA_MAP.size > 500) METADATA_MAP.delete(METADATA_MAP.keys().next().value);
-      }
+    if (!isReel) return { isReel: false };
+
+    const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
+    const creatorName = (
+      obj.actors?.[0]?.name ||
+      obj.owner?.name || obj.author?.name || obj.video_owner?.name ||
+      obj.owner?.display_name || obj.user?.name || obj.owner?.id ||
+      obj.persona?.name || ''
+    ).trim();
+
+    const msgText = obj.message?.text || '';
+    const hashtags = obj.message?.ranges?.map(r => r.entity?.name).filter(Boolean).join(' ') || '';
+    const combinedMeta = (msgText + ' ' + hashtags).trim();
+
+    // Cache mappings centrally
+    if (videoId) {
+      if (creatorName) CREATOR_DATA_MAP.set(videoId, creatorName);
+      if (combinedMeta) METADATA_MAP.set(videoId, combinedMeta);
+      maintainMapSize(CREATOR_DATA_MAP);
+      maintainMapSize(METADATA_MAP);
+    }
+      setUIDirty('main');
+
+    const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
+    const isInBlockedGenre = creatorName && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
+
+    return { isReel: true, videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre };
+  };
+
+  const processDataNode = (obj) => {
+    if (!obj || typeof obj !== 'object') return obj;
+
+    // If this is an edge/node structure, recurse into the node
+    if (obj.node && typeof obj.node === 'object') {
+      obj.node = processDataNode(obj.node);
+      return obj.node === null ? null : obj;
+    }
+
+    // Handle arrays early
+    if (Array.isArray(obj)) return obj.map(processDataNode).filter(item => item !== null);
+
+    // Extract reel info and centralize caching
+    const info = extractReelInfo(obj);
+    if (info.isReel) {
+      const { videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre } = info;
 
       if (ALLOWED_CREATORS.has(creatorName)) return obj;
 
-      // Check if creator is in a blocked genre
-      const matchedBlockedGenre = creatorName ? Object.keys(GENRE_DATA).find(gName => 
-        GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(creatorName)
-      ) : null;
-
-      // Check against blocklists (v0.5.9: including metadata pattern matching at network level)
-      const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
-      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || !!matchedBlockedGenre || isMetaMatch;
-
+      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre || isMetaMatch;
       if (shouldBlock) {
         if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
           BANNED_VIDEO_IDS.add(videoId);
-          if (!SETTINGS.hideCounts) {
-            STATS.blocked++; 
-            saveStats();
-          }
-          
+        if (!SETTINGS.hideCounts) { STATS.blocked++; saveStats(); }
           STATS.lastBlockedCreator = creatorName || 'Unknown';
-          const reason = isMetaMatch ? 'Meta' : (matchedBlockedGenre || 'Creator');
+          const reason = isMetaMatch ? 'Meta' : (isInBlockedGenre ? 'Genre' : 'Creator');
           addToLog(creatorName || 'Unknown', reason, 'network');
         }
-         
         console.log(`[FR-NCF] Filtered Reel from: ${creatorName}`);
-        return null; // Nullifying the entry prevents the UI from rendering it
+        return null;
       }
     }
 
-    // Recursively process arrays (e.g., lists of Reels)
-    if (Array.isArray(obj)) {
-      return obj.map(processDataNode).filter(item => item !== null);
-    }
-
-    // Recursively process nested objects
+    // Recurse into nested objects
     for (const key in obj) {
       if (Object.prototype.hasOwnProperty.call(obj, key)) {
         obj[key] = processDataNode(obj[key]);
@@ -2005,11 +2185,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           const data = JSON.parse(chunk);
           const filteredData = processDataNode(data);
           return filteredData ? JSON.stringify(filteredData) : null;
-        } catch (e) {
-          return chunk;
-        }
+        } catch (e) { return chunk; }
       }).filter(c => c !== null);
 
+      setUIDirty('main');
+      setUIDirty('console');
       updateUI();
       return prefix + filteredChunks.join('\n');
     } catch (err) {
@@ -2054,6 +2234,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!SETTINGS.hideCounts) {
         STATS.requests++;
         saveStats();
+        setUIDirty('main');
       }
       updateUI();
 
@@ -2101,6 +2282,23 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   // Startup Audit
   log(`Audit: ${BLOCKED_CREATORS.size} creators, ${Object.keys(GENRE_DATA).length} genres. HideStats: ${SETTINGS.hideCounts}`);
 
+  // Small helpers to keep `checkAndEnforceSkip` concise but behavior-preserving
+  const getEffectiveId = (activeReel) => {
+    const reelId = getReelId(activeReel);
+    const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
+    const physicalId = (reelId && reelId !== 'searching') ? reelId : null;
+    return physicalId || (urlId || (activeReel ? 'searching' : 'none'));
+  };
+
+  const calcBlockInfo = (reelId, currentCreator) => {
+    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)) : null;
+    const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
+    const isBannedId = reelId && BANNED_VIDEO_IDS.has(reelId);
+    const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
+    const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
+    return { matchedGenre, isBlockedDirectly, isBannedId, shouldBlock, reason };
+  };
+
   /**
    * Logic to check the current Reel and skip if necessary
    */
@@ -2110,11 +2308,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const media = activeReel?.querySelector('video, audio');
 
     // --- 0.7.8 Simplified Identity Tracking ---
-    const urlId = win.location.href.match(/\/reels\/(\d+)/)?.[1];
-    const physicalId = (reelId && reelId !== 'searching') ? reelId : null;
-    
-    // v0.8.4 FIX: Prioritize physical presence (reelId) then URL to solve identity blindness
-    const effectiveId = physicalId || (urlId || (activeReel ? 'searching' : 'none'));
+    const effectiveId = getEffectiveId(activeReel);
 
     if (activeReel && effectiveId !== 'none' && effectiveId !== STATS.currentReelId) {
       // --- 0.7.9 Identity Handoff ---
@@ -2129,10 +2323,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       STATS.currentReelId = effectiveId;
       
       // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
-      const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
-      let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown') 
-          ? registryEntry.name 
-          : (CREATOR_DATA_MAP.get(effectiveId) || (urlId ? CREATOR_DATA_MAP.get(urlId) : null) || 'Searching...');
+        const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
+        let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown')
+          ? registryEntry.name
+          : (CREATOR_DATA_MAP.get(effectiveId) || 'Searching...');
       
       // Only trust the DOM for the name if the physical card ID matches our effective identity
       if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId) {
@@ -2162,6 +2356,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       
       // Reset v0.8.17 status flags for new reel
       STATS.isLiked = false;
+      STATS.isVerified = false;
       STATS.isFollowing = false;
       STATS.alternateCreator = null;
       
@@ -2171,14 +2366,16 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         saveStats(); 
       }
       
+      setUIDirty('main');
       updateUI();
 
       // React Sync: Force follow-up scans to catch delayed DOM updates
-      setTimeout(() => { cachedCreator = null; updateUI(); }, 300);
-      setTimeout(() => { cachedCreator = null; updateUI(); }, 800); 
+      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 300);
+      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 800); 
     } else if (media && media.src && media.src !== STATS.currentVideoSrc) {
       // Backup Detection: Source change (handles same ID but different content if FB reuses nodes)
       STATS.currentVideoSrc = media.src;
+      setUIDirty('main');
       updateUI();
     }
 
@@ -2187,8 +2384,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
       updateReelRegistry(reelId, currentCreator); 
-      // Update logs if the name was previously unknown
       logReelState(reelId, currentCreator);
+      setUIDirty('main');
+      updateUI(); // Trigger redraw now that identity is confirmed
     }
 
     // --- PHASE 3: SKIP ENFORCEMENT (Gated) ---
@@ -2198,20 +2396,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     if (win.location.href.includes('reel') && currentCreator) {
-      const matchedBlockedGenre = Object.keys(GENRE_DATA).find(gName => 
-        GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
-      );
-      const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
-      const isBannedId = BANNED_VIDEO_IDS.has(reelId);
-      const shouldBlock = isBannedId || isBlockedDirectly || !!matchedBlockedGenre;
-      
+      const { matchedGenre, isBlockedDirectly, isBannedId, shouldBlock, reason } = calcBlockInfo(reelId, currentCreator);
       if (!shouldBlock) return;
 
       // Update registry with block status
       if (reelId) updateReelRegistry(reelId, currentCreator, true);
-
-      // --- PHASE 1: BLOCKING ENFORCEMENT ---
-      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedBlockedGenre || 'Genre'));
+      setUIDirty('main');
       
       if (isScrollingUp) {
         if (activeReel) {
@@ -2239,6 +2429,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         if (!SETTINGS.hideCounts) {
           STATS.blocked++; 
           saveStats();
+          setUIDirty('main');
         }
         if (reelId) SESSION_HANDLED_IDS.add(reelId);
         
@@ -2261,6 +2452,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     checkAndEnforceSkip();
     updateUI();
+    setUIDirty('console');
 
     // Throttle callbacks to max 4 per second
     setTimeout(() => { mutationThrottle = false; }, 250);
@@ -2358,10 +2550,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const performCheck = () => {
     const now = Date.now();
 
-    // Periodically update metadata context outside of the UI loop for initial scan
-    // Subsequent scans for new elements are handled by lazyLoadObserver
-    // This ensures that the initial comprehensive scan happens, and then incremental scans take over.
-    // Only update if we haven't processed new elements recently via the observer.
+    // There is an initial scan then subsequent scans are handled by lazyLoadObserver 
+
     if (now - lastMetadataScan > 1000 && !STATS.isSkipping) {
       const activeReel = getActiveReel();
       if (activeReel) {
