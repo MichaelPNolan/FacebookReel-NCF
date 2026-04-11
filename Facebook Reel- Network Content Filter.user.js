@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.5
+// @version     1.1.7
 // @license     MIT
 // @author      Michael Nolan
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -24,7 +24,7 @@
   'use strict';
 
 // These UI_STYLES are compressed to save token use for AI agent productivity
-const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);color:#0f4;padding:10px 15px;border-radius:6px;font:11px monospace;border:1px solid #0f4;box-shadow:0 0 15px rgba(0,255,65,.3);overflow-y:auto;z-index:2147483647;pointer-events:auto}#fr-ncf-overlay{bottom:100px;left:20px;opacity:.6;max-height:calc(100vh - 150px)}#fr-ncf-overlay.minimized{bottom:20px;width:180px;max-height:none;overflow-y:hidden}#fr-secondary-hud{position:fixed;bottom:100px;width:200px;z-index:2147483646;background:rgba(15,15,15,.95);color:#0f4;padding:10px;border-radius:6px;font:11px monospace;border:1px solid #2196F3;box-shadow:0 0 15px rgba(33,150,243,.3);max-height:calc(100vh - 150px);overflow-y:auto}#fr-console-hud{position:fixed;z-index:2147483645;background:rgba(10,10,10,.97);color:#0f4;padding:10px;border-radius:6px;font:10px monospace;border:1px solid #0f4;box-shadow:0 0 20px rgba(0,255,65,.3);display:flex;flex-direction:column;overflow:hidden;word-wrap:break-word;white-space:pre-wrap;opacity:.97}.fr-btn-main{background:#222;color:#0f4;border:1px solid #0f4;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-danger{background:#222;color:#ff4141;border:1px solid #ff4141;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-mini{background:#111;color:#0f4;border:1px solid #444;cursor:pointer;padding:0 4px;font-size:10px;line-height:1.2;height:18px}.fr-genre-tag,.fr-genre-toggle{cursor:pointer;border:2px solid;font-weight:700;background:#111;color:#0f4;margin:2px;padding:2px 4px;font-size:9px}.fr-genre-dense .fr-genre-tag,.fr-genre-dense .fr-genre-toggle{margin:0;padding:1px 4px;font-size:14px}.fr-genre-tag.managing{color:#ff0;border-color:#ff0;box-shadow:0 0 10px rgba(255,255,0,.4)}.fr-genre-tag.match{color:#2196F3;border-color:#2196F3}.fr-genre-tag.blocked{color:#ff4141;border-color:#ff4141}.fr-genre-tag.match.blocked{color:#ff4141;border-color:#2196F3;box-shadow:0 0 15px rgba(33,150,243,.8)}.fr-genre-toggle.blocked{background:#000;color:#ff4141;border-color:#ff4141}.fr-ncf-placeholder{position:absolute;top:0;left:0;width:100%;height:100%;background:#0a0a0a;color:#e4e6eb;display:flex;flex-direction:column;justify-content:center;align-items:center;z-index:100;font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;padding:30px;box-sizing:border-box;border:1px solid #333}.fr-ncf-placeholder .shield{font-size:64px;margin-bottom:20px;filter:drop-shadow(0 0 10px rgba(255,65,65,.3))}.fr-ncf-placeholder .title{font-size:24px;font-weight:800;color:#ff4141;margin-bottom:15px;letter-spacing:.5px}.fr-ncf-placeholder .meta-row{font-size:14px;color:#b0b3b8;margin-bottom:8px}.fr-ncf-placeholder .meta-row strong{color:#e4e6eb}.fr-ncf-placeholder .desc-box{font-size:13px;line-height:1.5;color:#8a8d91;max-width:320px;background:rgba(255,255,255,.05);padding:15px;border-radius:8px}.fr-ncf-placeholder .footer-note{margin-top:15px;font-size:11px;color:#8a8d91}.fr-ncf-unblock-temp{background:#1877f2;border:none;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px}.fr-ncf-untag-genre{background:#444;border:1px solid #666;color:#eee;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px;white-space:nowrap}.fr-ncf-scrollback-indicator{position:absolute;top:10px;right:10px;background:#ff7a00;color:#fff;padding:4px 8px;border-radius:4px;font-size:11px;font-weight:700}@keyframes fr-ncf-flash-red-blue{0%,33%,66%,100%{color:#2196F3;border-color:#2196F3;box-shadow:0 0 20px rgba(33,150,243,.9)}16%,50%,83%{color:#ff4141;border-color:#ff4141;box-shadow:0 0 20px rgba(255,65,65,.9)}}.fr-ncf-flash-blocked{animation:fr-ncf-flash-red-blue 1.5s ease-in-out forwards!important}#fr-ctx-menu{position:fixed;background:#111;border:1px solid #0f4;z-index:2147483647;display:flex;flex-direction:column;padding:2px;box-shadow:5px 5px 15px rgba(0,0,0,.5)}.fr-ctx-item{background:none;border:none;color:#0f4;text-align:left;padding:6px 12px;cursor:pointer;font:11px monospace}.fr-ctx-item:hover{background:#222}#fr-console-scroll{font-size:9px;flex:1;overflow-y:auto;scroll-behavior:auto;border:1px solid #002200;background:rgba(0,5,0,.5)}.fr-log-text-entry{margin:3px 0;padding:3px;background:#002200;border-left:2px solid #00cc00;padding-left:4px}.fr-log-id-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px;color:#f0f}.fr-log-debug-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px}.fr-stats-container{cursor:context-menu;border-bottom:1px solid #222;margin-bottom:4px;padding-bottom:2px}.fr-log-container{margin-top:8px;border-top:1px solid #333;padding-top:5px;height:85px;overflow:hidden;box-sizing:border-box}.fr-log-entry{font-size:9px;color:#ff0;height:12px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fr-secondary-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid #2196F3;padding-bottom:4px}.fr-secondary-header.meta{border-bottom-color:#ff0}.fr-secondary-item{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;border-bottom:1px solid #222;padding:2px 0}.fr-secondary-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.fr-console-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:2px solid #0f4;padding-bottom:4px;cursor:move;user-select:none}.fr-console-summary{color:#0f4;margin-bottom:8px;padding:4px;background:#001a00;border-left:2px solid #0f4;font-size:9px}.fr-console-summary.paused{color:#ff9800;border-left-color:#ff9800}.fr-meta-section{margin-top:8px;border-top:1px solid #333;padding-top:5px;display:flex;align-items:center;gap:8px}.fr-meta-display{color:#fff;font-size:9px;font-style:italic;line-height:1.2;white-space:pre-wrap;max-width:min(25vw,350px);overflow-wrap:break-word;margin-top:2px}.fr-option-row{display:flex;align-items:center;margin-bottom:5px;cursor:pointer}.fr-option-row input{pointer-events:none;margin-right:8px}.fr-placeholder-overlay{font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;color:#e4e6eb;display:flex;flex-direction:column;align-items:center}.fr-console-resize-handle{position:absolute;bottom:0;right:0;width:15px;height:15px;cursor:se-resize;background:linear-gradient(135deg,transparent 50%,#0f4 50%)}.fr-nav-btn{background:#333;color:#0f4;border:1px solid #0f4;padding:2px 8px;cursor:pointer;font:bold 10px monospace}.fr-nav-btn:disabled{color:#444;border-color:#444;cursor:default}`;
+const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);color:#0f4;padding:10px 15px;border-radius:6px;font:11px monospace;border:1px solid #0f4;box-shadow:0 0 15px rgba(0,255,65,.3);overflow-y:auto;z-index:2147483647;pointer-events:auto}#fr-ncf-overlay{bottom:100px;left:20px;opacity:.6;max-height:calc(100vh - 150px)}#fr-ncf-overlay.minimized{bottom:20px;width:180px;max-height:none;overflow-y:hidden}#fr-secondary-hud{position:fixed;bottom:100px;width:200px;z-index:2147483647;background:rgba(15,15,15,.95);color:#0f4;padding:10px;border-radius:6px;font:11px monospace;border:1px solid #2196F3;box-shadow:0 0 15px rgba(33,150,243,.3);overflow:hidden}#fr-console-hud{position:fixed;z-index:2147483645;background:rgba(10,10,10,.97);color:#0f4;padding:10px;border-radius:6px;font:10px monospace;border:1px solid #0f4;box-shadow:0 0 20px rgba(0,255,65,.3);display:flex;flex-direction:column;overflow:hidden;word-wrap:break-word;white-space:pre-wrap;opacity:.97}.fr-btn-main{background:#222;color:#0f4;border:1px solid #0f4;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-danger{background:#222;color:#ff4141;border:1px solid #ff4141;cursor:pointer;margin:2px;padding:2px 5px;font-size:10px}.fr-btn-mini{background:#111;color:#0f4;border:1px solid #444;cursor:pointer;padding:0 4px;font-size:10px;line-height:1.2;height:18px}.fr-genre-tag,.fr-genre-toggle{cursor:pointer;border:2px solid;font-weight:700;background:#111;color:#0f4;margin:2px;padding:2px 4px;font-size:9px}.fr-genre-dense .fr-genre-tag,.fr-genre-dense .fr-genre-toggle{margin:0;padding:1px 4px;font-size:14px}.fr-genre-tag.managing{color:#ff0;border-color:#ff0;box-shadow:0 0 10px rgba(255,255,0,.4)}.fr-genre-tag.match{color:#2196F3;border-color:#2196F3}.fr-genre-tag.blocked{color:#ff4141;border-color:#ff4141}.fr-genre-tag.match.blocked{color:#ff4141;border-color:#2196F3;box-shadow:0 0 15px rgba(33,150,243,.8)}.fr-genre-toggle.blocked{background:#000;color:#ff4141;border-color:#ff4141}.fr-ncf-placeholder{position:absolute;top:0;left:0;width:100%;height:100%;background:#0a0a0a;color:#e4e6eb;display:flex;flex-direction:column;justify-content:center;align-items:center;z-index:100;font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;padding:30px;box-sizing:border-box;border:1px solid #333}.fr-ncf-placeholder .shield{font-size:64px;margin-bottom:20px;filter:drop-shadow(0 0 10px rgba(255,65,65,.3))}.fr-ncf-placeholder .title{font-size:24px;font-weight:800;color:#ff4141;margin-bottom:15px;letter-spacing:.5px}.fr-ncf-placeholder .meta-row{font-size:14px;color:#b0b3b8;margin-bottom:8px}.fr-ncf-placeholder .meta-row strong{color:#e4e6eb}.fr-ncf-placeholder .desc-box{font-size:13px;line-height:1.5;color:#8a8d91;max-width:320px;background:rgba(255,255,255,.05);padding:15px;border-radius:8px}.fr-ncf-placeholder .footer-note{margin-top:15px;font-size:11px;color:#8a8d91}.fr-ncf-unblock-temp{background:#1877f2;border:none;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px}.fr-ncf-untag-genre{background:#444;border:1px solid #666;color:#eee;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:700;margin:5px;white-space:nowrap}.fr-ncf-scrollback-indicator{position:absolute;top:10px;right:10px;background:#ff7a00;color:#fff;padding:4px 8px;border-radius:4px;font-size:11px;font-weight:700}@keyframes fr-ncf-flash-red-blue{0%,33%,66%,100%{color:#2196F3;border-color:#2196F3;box-shadow:0 0 20px rgba(33,150,243,.9)}16%,50%,83%{color:#ff4141;border-color:#ff4141;box-shadow:0 0 20px rgba(255,65,65,.9)}}.fr-ncf-flash-blocked{animation:fr-ncf-flash-red-blue 1.5s ease-in-out forwards!important}#fr-ctx-menu{position:fixed;background:#111;border:1px solid #0f4;z-index:2147483647;display:flex;flex-direction:column;padding:2px;box-shadow:5px 5px 15px rgba(0,0,0,.5)}.fr-ctx-item{background:none;border:none;color:#0f4;text-align:left;padding:6px 12px;cursor:pointer;font:11px monospace}.fr-ctx-item:hover{background:#222}#fr-console-scroll{font-size:9px;flex:1;overflow-y:auto;scroll-behavior:auto;border:1px solid #002200;background:rgba(0,5,0,.5)}.fr-log-text-entry{margin:3px 0;padding:3px;background:#002200;border-left:2px solid #00cc00;padding-left:4px}.fr-log-id-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px;color:#f0f}.fr-log-debug-entry{margin:2px 0;border-bottom:1px solid #003300;padding-bottom:2px}.fr-stats-container{cursor:context-menu;border-bottom:1px solid #222;margin-bottom:4px;padding-bottom:2px}.fr-log-container{margin-top:8px;border-top:1px solid #333;padding-top:5px;height:85px;overflow:hidden;box-sizing:border-box}.fr-log-entry{font-size:9px;color:#ff0;height:12px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fr-secondary-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid #2196F3;padding-bottom:4px}.fr-secondary-header.meta{border-bottom-color:#ff0}.fr-secondary-item{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;border-bottom:1px solid #222;padding:2px 0}.fr-secondary-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.fr-console-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:2px solid #0f4;padding-bottom:4px;cursor:move;user-select:none}.fr-console-summary{color:#0f4;margin-bottom:8px;padding:4px;background:#001a00;border-left:2px solid #0f4;font-size:9px}.fr-console-summary.paused{color:#ff9800;border-left-color:#ff9800}.fr-meta-section{margin-top:8px;border-top:1px solid #333;padding-top:5px;display:flex;align-items:center;gap:8px}.fr-meta-display{color:#fff;font-size:9px;font-style:italic;line-height:1.2;white-space:pre-wrap;max-width:min(25vw,350px);overflow-wrap:break-word;margin-top:2px}.fr-option-row{display:flex;align-items:center;margin-bottom:5px;cursor:pointer}.fr-option-row input{pointer-events:none;margin-right:8px}.fr-placeholder-overlay{font-family:Segoe UI,Helvetica,Arial,sans-serif;text-align:center;color:#e4e6eb;display:flex;flex-direction:column;align-items:center}.fr-console-resize-handle{position:absolute;bottom:0;right:0;width:15px;height:15px;cursor:se-resize;background:linear-gradient(135deg,transparent 50%,#0f4 50%)}.fr-nav-btn{background:#333;color:#0f4;border:1px solid #0f4;padding:2px 8px;cursor:pointer;font:bold 10px monospace}.fr-nav-btn:disabled{color:#444;border-color:#444;cursor:default}`;
   // HUD Drag/Resize States
   let isDraggingConsole = false, dragStartXConsole, dragStartYConsole, initialLeftConsole, initialTopConsole;
   let isResizingConsole = false, resizeStartWidthConsole, resizeStartHeightConsole, resizeStartXConsole, resizeStartYConsole;
@@ -96,7 +96,11 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   };
 
   const saveSet = (key, set) => GM_setValue(key, [...set]);
-  const saveObj = (key, obj) => GM_setValue(key, obj);
+  const saveObj = (key, obj) => {
+    // Convert runtime Sets back to Arrays for storage
+    const storageObj = JSON.parse(JSON.stringify(obj));
+    GM_setValue(key, storageObj);
+  };
 
   // Configuration for Meta Text Tags used to identify specific patterns in metadata
   const META_TEXT_TAGS = loadSet('fr_ncf_meta_tags', ['May be', 'Image may contain', 'Video of', 'Reel showing', 'Image contains']);
@@ -111,8 +115,19 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   };
 
   const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
-  const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
   const GENRE_DATA = loadObj('fr_ncf_genres', {});
+
+  // Optimization: Prepare Genre Creators as Sets for O(1) lookups at runtime
+  const GENRE_CREATOR_SETS = new Map();
+  const refreshGenreSets = () => {
+    Object.keys(GENRE_DATA).forEach(gName => {
+      const creators = GENRE_DATA[gName].creators || [];
+      GENRE_CREATOR_SETS.set(gName, new Set(creators.filter(c => 
+        c && !['Searching...', 'Unknown', 'none'].includes(c)
+      )));
+    });
+  };
+  refreshGenreSets();
 
   // --- Data Mapping for DOM Fallback (v0.5.9) ---
   // Store creator and metadata info from network interception to use when DOM scraping fails
@@ -359,6 +374,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
     saveSet('fr_ncf_meta_tags', META_TEXT_TAGS);
     saveObj('fr_ncf_genres', GENRE_DATA);
+    refreshGenreSets();
     log('Filters saved to script storage.');
   };
 
@@ -974,10 +990,11 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
       currentCreator = regEntry.name;
     }
 
+    const isBannedId = BANNED_VIDEO_IDS.has(reelId);
     
-    // v0.5.6: Find specific genre name for better logging
+    // Optimized O(1) Genre Lookup
     const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
-      GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
+      GENRE_DATA[gName].blocked && GENRE_CREATOR_SETS.get(gName)?.has(currentCreator)
     ) : null;
     
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
@@ -1065,7 +1082,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
                 if (reason === 'Genre') {
                   for (const [genreName, genreData] of Object.entries(GENRE_DATA)) {
-                    if (genreData.blocked && genreData.creators.includes(currentCreator)) {
+                    if (genreData.blocked && GENRE_CREATOR_SETS.get(genreName)?.has(currentCreator)) {
                       const genreButton = document.querySelector(`.fr-genre-tag[data-name="${genreName}"]`);
                       if (genreButton) flashGenreButton(genreButton);
                       break;
@@ -1208,10 +1225,18 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     if (STATS.lastLoggedReelId === reelId) return;
     STATS.lastLoggedReelId = reelId;
 
-    const entry = SESSION_REEL_REGISTRY.get(reelId);
+    const entry = reelId ? SESSION_REEL_REGISTRY.get(reelId) : null;
     const statPrefix = entry?.statNum ? `[#${entry.statNum}] ` : '';
 
-    const logMsg = `${statPrefix}BLOCKED: ${name} (${reason})`;
+    // Sanitize Name: Don't allow "Searching..." or "Unknown" to enter the Activity Log
+    let displayName = name;
+    if (!name || ['Searching...', 'Unknown', 'none'].includes(name)) {
+      displayName = (entry?.name && !['Searching...', 'Unknown', 'none'].includes(entry.name)) 
+          ? entry.name 
+          : `Reel ${reelId || 'ID'}`;
+    }
+
+    const logMsg = `${statPrefix}BLOCKED: ${displayName} (${reason})`;
     STATS.log.unshift(logMsg);
     if (STATS.log.length > 5) STATS.log.pop();
 
@@ -1649,7 +1674,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           const menu = document.createElement('div');
           menu.id = 'fr-ctx-menu'; menu.style.top = `${e.clientY}px`; menu.style.left = `${e.clientX}px`;
           const item = document.createElement('button'); item.className = 'fr-ctx-item'; item.textContent = 'Manage Creators';
-          item.onmousedown = () => { STATS.managingGenre = 'Just Blocked'; STATS.managerPage = 0; STATS.isOptionsOpen = false; updateUI(true); menu.remove(); };
+          item.onmousedown = (ev) => { ev.stopPropagation(); STATS.managingGenre = 'Just Blocked'; STATS.managerPage = 0; STATS.isOptionsOpen = false; STATS.isConsoleOpen = false; STATS.managingMetaTags = false; updateUI(true); menu.remove(); };
           menu.appendChild(item); document.body.appendChild(menu);
           return;
         }
@@ -1698,9 +1723,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           }));
 
           menu.appendChild(createItem('Manage Creators', () => {
+            const event = window.event; if (event) event.stopPropagation();
             STATS.managingGenre = gName;
+            STATS.managerPage = 0;
             STATS.isOptionsOpen = false;
             STATS.isConsoleOpen = false;
+            STATS.managingMetaTags = false;
             updateUI(true);
           }));
 
@@ -1778,7 +1806,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     genreKeys.forEach(name => {
       const g = GENRE_DATA[name];
-      const isMatch = currentCreator && g.creators.includes(currentCreator);
+      const isMatch = currentCreator && GENRE_CREATOR_SETS.get(name)?.has(currentCreator);
       const isBlocked = g.blocked;
       let tagClasses = ['fr-genre-tag'];
       if (name === STATS.managingGenre) tagClasses.push('managing');
@@ -1852,7 +1880,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
           if (target.id === 'fr-manager-close') {
             STATS.managingGenre = null; STATS.isOptionsOpen = false; STATS.managingMetaTags = false;
-            setUIDirty('main'); updateUI();
+            updateUI(true);
           } else if (target.id === 'fr-manager-prev') {
             STATS.managerPage = Math.max(0, STATS.managerPage - 1); setUIDirty('manager'); updateUI();
           } else if (target.id === 'fr-manager-next') {
@@ -2078,24 +2106,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const extractReelInfo = (obj) => {
     if (!obj || typeof obj !== 'object') return { isReel: false };
 
-    const isReel = (
-      obj.__typename === 'Reel' || 
-      obj.__typename === 'Video' || 
-      obj.__typename === 'ShortFormVideoContext' ||
-      obj.__typename === 'FBShortsReel' ||
-      obj.__typename === 'ExploreFeedItem' ||
-      obj.__typename === 'ReelPlaybackItem' ||
-      obj.__typename === 'Audio' || 
-      obj.__typename === 'FBShortsAudio' || 
-      obj.__typename === 'Music' || 
-      obj.__typename === 'MusicVideo' || 
-      obj.__typename === 'Media' || 
-      obj.__typename === 'MediaNode' || 
-      obj.__typename === 'MediaStream' || 
-      obj.video_id !== undefined ||
-      obj.video_id_for_unit !== undefined ||
-      obj.is_reel === true
-    );
+    // Strict Typename Guard: Only process actual video contexts. 
+    // Discards Audio, Music, and MediaStream noise immediately.
+    const VALID_TYPES = ['Reel', 'Video', 'ShortFormVideoContext', 'FBShortsReel', 'ExploreFeedItem', 'ReelPlaybackItem'];
+    const isReel = VALID_TYPES.includes(obj.__typename) || !!obj.video_id || obj.is_reel === true;
 
     if (!isReel) return { isReel: false };
 
@@ -2118,12 +2132,15 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       maintainMapSize(CREATOR_DATA_MAP);
       maintainMapSize(METADATA_MAP);
     }
-      setUIDirty('main');
+    setUIDirty('main');
 
     const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
-    const isInBlockedGenre = creatorName && Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
+    // Optimized lookup using Pre-calculated Sets
+    const matchedGenreName = creatorName ? Object.keys(GENRE_DATA).find(gName => 
+      GENRE_DATA[gName].blocked && GENRE_CREATOR_SETS.get(gName)?.has(creatorName)
+    ) : null;
 
-    return { isReel: true, videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre };
+    return { isReel: true, videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre: !!matchedGenreName, matchedGenreName };
   };
 
   const processDataNode = (obj) => {
@@ -2141,9 +2158,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // Extract reel info and centralize caching
     const info = extractReelInfo(obj);
     if (info.isReel) {
-      const { videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre } = info;
-
-      if (ALLOWED_CREATORS.has(creatorName)) return obj;
+      const { videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre, matchedGenreName } = info;
 
       const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre || isMetaMatch;
       if (shouldBlock) {
@@ -2151,7 +2166,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           BANNED_VIDEO_IDS.add(videoId);
         if (!SETTINGS.hideCounts) { STATS.blocked++; saveStats(); }
           STATS.lastBlockedCreator = creatorName || 'Unknown';
-          const reason = isMetaMatch ? 'Meta' : (isInBlockedGenre ? 'Genre' : 'Creator');
+          const reason = isMetaMatch ? 'Meta' : (matchedGenreName || 'Creator');
           addToLog(creatorName || 'Unknown', reason, 'network');
         }
         console.log(`[FR-NCF] Filtered Reel from: ${creatorName}`);
@@ -2291,11 +2306,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   };
 
   const calcBlockInfo = (reelId, currentCreator) => {
-    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)) : null;
+    // Bug Fix: Correctly identifies the genre name for the Activity Log
+    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_CREATOR_SETS.get(gName)?.has(currentCreator)) : null;
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
     const isBannedId = reelId && BANNED_VIDEO_IDS.has(reelId);
     const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
-    const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
+    const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Filtered'));
     return { matchedGenre, isBlockedDirectly, isBannedId, shouldBlock, reason };
   };
 
