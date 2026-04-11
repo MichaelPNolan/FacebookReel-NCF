@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.7
+// @version     1.1.8
 // @license     MIT
 // @author      Michael Nolan
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -63,17 +63,11 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     try {
       let data = GM_getValue(key);
       if (data === undefined) {
-        // Migration from legacy localStorage
         const legacy = localStorage.getItem(key);
-        if (legacy) {
-          data = JSON.parse(legacy);
-          GM_setValue(key, data);
-        }
+        if (legacy) { data = JSON.parse(legacy); GM_setValue(key, data); }
       }
       if (data) return new Set(data);
-    } catch (e) {
-      console.error(`[FR-NCF] Error loading set ${key}:`, e);
-    } 
+    } catch (e) { console.error(`[FR-NCF] Error loading set ${key}:`, e); } 
     return new Set(defaults);
   };
 
@@ -81,26 +75,16 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     try {
       let data = GM_getValue(key);
       if (data === undefined) {
-        // Migration from legacy localStorage
         const legacy = localStorage.getItem(key);
-        if (legacy) {
-          data = JSON.parse(legacy);
-          GM_setValue(key, data);
-        }
+        if (legacy) { data = JSON.parse(legacy); GM_setValue(key, data); }
       }
       if (data) return data;
-    } catch (e) {
-      console.error(`[FR-NCF] Error loading object ${key}:`, e);
-    } 
+    } catch (e) { console.error(`[FR-NCF] Error loading object ${key}:`, e); } 
     return defaults;
   };
 
   const saveSet = (key, set) => GM_setValue(key, [...set]);
-  const saveObj = (key, obj) => {
-    // Convert runtime Sets back to Arrays for storage
-    const storageObj = JSON.parse(JSON.stringify(obj));
-    GM_setValue(key, storageObj);
-  };
+  const saveObj = (key, obj) => GM_setValue(key, obj);
 
   // Configuration for Meta Text Tags used to identify specific patterns in metadata
   const META_TEXT_TAGS = loadSet('fr_ncf_meta_tags', ['May be', 'Image may contain', 'Video of', 'Reel showing', 'Image contains']);
@@ -115,19 +99,15 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   };
 
   const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
+  const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
   const GENRE_DATA = loadObj('fr_ncf_genres', {});
 
-  // Optimization: Prepare Genre Creators as Sets for O(1) lookups at runtime
-  const GENRE_CREATOR_SETS = new Map();
-  const refreshGenreSets = () => {
-    Object.keys(GENRE_DATA).forEach(gName => {
-      const creators = GENRE_DATA[gName].creators || [];
-      GENRE_CREATOR_SETS.set(gName, new Set(creators.filter(c => 
-        c && !['Searching...', 'Unknown', 'none'].includes(c)
-      )));
-    });
-  };
-  refreshGenreSets();
+  // Data Integrity: Purge invalid entries like "Searching..." from stored Genres on startup
+  Object.keys(GENRE_DATA).forEach(gName => {
+    if (GENRE_DATA[gName].creators) {
+      GENRE_DATA[gName].creators = GENRE_DATA[gName].creators.filter(c => c && !['Searching...', 'Unknown', 'none'].includes(c));
+    }
+  });
 
   // --- Data Mapping for DOM Fallback (v0.5.9) ---
   // Store creator and metadata info from network interception to use when DOM scraping fails
@@ -191,7 +171,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
       // v1.1.4: Registry-First Name Resolution. Favor known names over transient searching states.
       const currentName = (creatorName && !['Searching...', 'Unknown', 'none'].includes(creatorName)) 
           ? creatorName 
-          : (entry.name || 'Unknown');
+          : (entry?.name || 'Unknown');
 
       // 1. Assign or retrieve persistent session number for this specific Reel
       if (!entry.statNum) {
@@ -362,7 +342,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     genreSortMode: 0, 
     genreDenseMode: false, // NEW: 0.4.2 - Debug mode for Metadata pattern discovery
     debugMode: false,
-    // NEW: 0.8.17 - Meta Source Configuration
     metaSource1Enabled: true, // Structural ARIA on any element
     metaSource2Enabled: true, // Source elements & SVG titles
     metaSource3Enabled: true, // Data Attributes
@@ -372,9 +351,9 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
   const saveFilters = () => {
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
+    saveSet('fr_ncf_allowed', ALLOWED_CREATORS);
     saveSet('fr_ncf_meta_tags', META_TEXT_TAGS);
     saveObj('fr_ncf_genres', GENRE_DATA);
-    refreshGenreSets();
     log('Filters saved to script storage.');
   };
 
@@ -983,20 +962,13 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     if (!reelId || (STATS.isSkipping && !force)) return;
 
     let currentCreator = getCachedCreator();
-    
-    // v1.1.3: Registry Priority. If DOM returns "Searching" but registry knows the name, use it.
     const regEntry = SESSION_REEL_REGISTRY.get(reelId);
-    if ((!currentCreator || currentCreator === 'Searching...') && regEntry?.name && regEntry.name !== 'Unknown') {
-      currentCreator = regEntry.name;
-    }
+    if ((!currentCreator || currentCreator === 'Searching...') && regEntry?.name && regEntry.name !== 'Unknown') currentCreator = regEntry.name;
+
+    if (ALLOWED_CREATORS.has(currentCreator)) return;
 
     const isBannedId = BANNED_VIDEO_IDS.has(reelId);
-    
-    // Optimized O(1) Genre Lookup
-    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
-      GENRE_DATA[gName].blocked && GENRE_CREATOR_SETS.get(gName)?.has(currentCreator)
-    ) : null;
-    
+    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)) : null;
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
     const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
     
@@ -1082,7 +1054,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
                 if (reason === 'Genre') {
                   for (const [genreName, genreData] of Object.entries(GENRE_DATA)) {
-                    if (genreData.blocked && GENRE_CREATOR_SETS.get(genreName)?.has(currentCreator)) {
+                    if (genreData.blocked && genreData.creators.includes(currentCreator)) {
                       const genreButton = document.querySelector(`.fr-genre-tag[data-name="${genreName}"]`);
                       if (genreButton) flashGenreButton(genreButton);
                       break;
@@ -1806,7 +1778,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     genreKeys.forEach(name => {
       const g = GENRE_DATA[name];
-      const isMatch = currentCreator && GENRE_CREATOR_SETS.get(name)?.has(currentCreator);
+      const isMatch = currentCreator && g.creators.includes(currentCreator);
       const isBlocked = g.blocked;
       let tagClasses = ['fr-genre-tag'];
       if (name === STATS.managingGenre) tagClasses.push('managing');
@@ -1915,8 +1887,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           } else if (target.id === 'fr-btn-export') {
             const config = {
               creators: [...BLOCKED_CREATORS],
-              meta_tags: [...META_TEXT_TAGS],
               allowed: [...ALLOWED_CREATORS],
+              meta_tags: [...META_TEXT_TAGS],
               genres: GENRE_DATA,
               version: GM_info.script.version
             };
@@ -1925,7 +1897,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             const a = win.document.createElement('a');
             a.href = url;
             a.download = `fb_reels_filter_backup_${new Date().toISOString().split('T')[0]}.json`;
-            a.click();
+            (document.body || document.documentElement).appendChild(a); a.click(); a.remove();
             URL.revokeObjectURL(url);
           } else if (target.id === 'fr-btn-import') {
             const fileInput = win.document.createElement('input');
@@ -2105,14 +2077,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   // Helper: Extract common reel info and perform caching
   const extractReelInfo = (obj) => {
     if (!obj || typeof obj !== 'object') return { isReel: false };
-
-    // Strict Typename Guard: Only process actual video contexts. 
-    // Discards Audio, Music, and MediaStream noise immediately.
-    const VALID_TYPES = ['Reel', 'Video', 'ShortFormVideoContext', 'FBShortsReel', 'ExploreFeedItem', 'ReelPlaybackItem'];
-    const isReel = VALID_TYPES.includes(obj.__typename) || !!obj.video_id || obj.is_reel === true;
-
-    if (!isReel) return { isReel: false };
-
     const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
     const creatorName = (
       obj.actors?.[0]?.name ||
@@ -2129,16 +2093,16 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (videoId) {
       if (creatorName) CREATOR_DATA_MAP.set(videoId, creatorName);
       if (combinedMeta) METADATA_MAP.set(videoId, combinedMeta);
-      maintainMapSize(CREATOR_DATA_MAP);
-      maintainMapSize(METADATA_MAP);
+      maintainMapSize(CREATOR_DATA_MAP); maintainMapSize(METADATA_MAP);
     }
+
+    const isReel = !!videoId || obj.is_reel === true || ['Reel', 'FBShortsReel', 'ShortFormVideoContext'].includes(obj.__typename);
+    if (!isReel) return { isReel: false };
+
     setUIDirty('main');
 
     const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
-    // Optimized lookup using Pre-calculated Sets
-    const matchedGenreName = creatorName ? Object.keys(GENRE_DATA).find(gName => 
-      GENRE_DATA[gName].blocked && GENRE_CREATOR_SETS.get(gName)?.has(creatorName)
-    ) : null;
+    const matchedGenreName = creatorName ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(creatorName)) : null;
 
     return { isReel: true, videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre: !!matchedGenreName, matchedGenreName };
   };
@@ -2159,6 +2123,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const info = extractReelInfo(obj);
     if (info.isReel) {
       const { videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre, matchedGenreName } = info;
+
+      if (ALLOWED_CREATORS.has(creatorName)) return obj;
 
       const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre || isMetaMatch;
       if (shouldBlock) {
@@ -2306,8 +2272,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   };
 
   const calcBlockInfo = (reelId, currentCreator) => {
-    // Bug Fix: Correctly identifies the genre name for the Activity Log
-    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_CREATOR_SETS.get(gName)?.has(currentCreator)) : null;
+    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)) : null;
+    if (ALLOWED_CREATORS.has(currentCreator)) return { shouldBlock: false };
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
     const isBannedId = reelId && BANNED_VIDEO_IDS.has(reelId);
     const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
