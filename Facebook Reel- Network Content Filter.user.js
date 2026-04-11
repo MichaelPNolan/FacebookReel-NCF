@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.6
+// @version     1.1.7
 // @license     MIT
 // @author      Michael Nolan & Gemini & Claude
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -112,6 +112,15 @@
   const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
   const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
   const GENRE_DATA = loadObj('fr_ncf_genres', {});
+
+  // Data Integrity: Purge invalid entries like "Searching..." from stored Genres on startup
+  Object.keys(GENRE_DATA).forEach(gName => {
+    if (GENRE_DATA[gName].creators) {
+      GENRE_DATA[gName].creators = GENRE_DATA[gName].creators.filter(c => 
+        c && !['Searching...', 'Unknown', 'none'].includes(c)
+      );
+    }
+  });
 
   // --- Data Mapping for DOM Fallback (v0.5.9) ---
   // Store creator and metadata info from network interception to use when DOM scraping fails
@@ -1075,21 +1084,22 @@
       currentCreator = regEntry.name;
     }
 
+    const isBannedId = BANNED_VIDEO_IDS.has(reelId);
     
-    // v0.5.6: Find specific genre name for better logging
-    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
+    // Find specific genre name for better logging and check if that genre is blocked
+    const matchedBlockedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
       GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
     ) : null;
     
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
-    const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
+    const shouldBlock = isBannedId || isBlockedDirectly || !!matchedBlockedGenre;
     
     // Check if we have already auto-skipped this specific reel in the current session
     const isAlreadyHandled = SESSION_HANDLED_IDS.has(reelId);
     const hasNotFired = force || !isAlreadyHandled;
 
     if (shouldBlock) {
-      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
+      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedBlockedGenre || 'Genre'));
       const main = document.querySelector('div[role="main"]');
       const activeMedia = Array.from(main?.querySelectorAll('video, audio') || []).find(m => {
         const rect = m.getBoundingClientRect();
@@ -1307,7 +1317,15 @@
     const entry = SESSION_REEL_REGISTRY.get(reelId);
     const statPrefix = entry?.statNum ? `[#${entry.statNum}] ` : '';
 
-    const logMsg = `${statPrefix}BLOCKED: ${name} (${reason})`;
+    // Sanitize Name: Don't allow "Searching..." or "Unknown" to enter the Activity Log
+    let displayName = name;
+    if (!name || ['Searching...', 'Unknown', 'none'].includes(name)) {
+      displayName = (entry?.name && !['Searching...', 'Unknown', 'none'].includes(entry.name)) 
+          ? entry.name 
+          : `Reel ${reelId || 'ID'}`;
+    }
+
+    const logMsg = `${statPrefix}BLOCKED: ${displayName} (${reason})`;
     STATS.log.unshift(logMsg);
     if (STATS.log.length > 5) STATS.log.pop();
 
@@ -1930,11 +1948,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (ALLOWED_CREATORS.has(creatorName)) return obj;
 
       // Check if creator is in a blocked genre
-      const isInBlockedGenre = Object.values(GENRE_DATA).some(g => g.blocked && g.creators.includes(creatorName));
+      const matchedBlockedGenre = creatorName ? Object.keys(GENRE_DATA).find(gName => 
+        GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(creatorName)
+      ) : null;
 
       // Check against blocklists (v0.5.9: including metadata pattern matching at network level)
       const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
-      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre || isMetaMatch;
+      const shouldBlock = BLOCKED_CREATORS.has(creatorName) || !!matchedBlockedGenre || isMetaMatch;
 
       if (shouldBlock) {
         if (videoId && !BANNED_VIDEO_IDS.has(videoId)) {
@@ -1945,7 +1965,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           }
           
           STATS.lastBlockedCreator = creatorName || 'Unknown';
-          const reason = isMetaMatch ? 'Meta' : (isInBlockedGenre ? 'Genre' : 'Creator');
+          const reason = isMetaMatch ? 'Meta' : (matchedBlockedGenre || 'Creator');
           addToLog(creatorName || 'Unknown', reason, 'network');
         }
          
@@ -2178,12 +2198,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     if (win.location.href.includes('reel') && currentCreator) {
-      const matchedGenre = Object.keys(GENRE_DATA).find(gName => 
+      const matchedBlockedGenre = Object.keys(GENRE_DATA).find(gName => 
         GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)
       );
       const isBlockedDirectly = BLOCKED_CREATORS.has(currentCreator);
       const isBannedId = BANNED_VIDEO_IDS.has(reelId);
-      const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
+      const shouldBlock = isBannedId || isBlockedDirectly || !!matchedBlockedGenre;
       
       if (!shouldBlock) return;
 
@@ -2191,7 +2211,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (reelId) updateReelRegistry(reelId, currentCreator, true);
 
       // --- PHASE 1: BLOCKING ENFORCEMENT ---
-      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedGenre || 'Genre'));
+      const reason = isBannedId ? 'Network' : (isBlockedDirectly ? 'Creator' : (matchedBlockedGenre || 'Genre'));
       
       if (isScrollingUp) {
         if (activeReel) {
