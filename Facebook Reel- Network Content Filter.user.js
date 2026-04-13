@@ -99,15 +99,20 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   };
 
   const BLOCKED_CREATORS = loadSet('fr_ncf_creators', ['Suggested for you']);
-  const ALLOWED_CREATORS = loadSet('fr_ncf_allowed', ['Meta']);
   const GENRE_DATA = loadObj('fr_ncf_genres', {});
 
-  // Data Integrity: Purge invalid entries like "Searching..." from stored Genres on startup
-  Object.keys(GENRE_DATA).forEach(gName => {
-    if (GENRE_DATA[gName].creators) {
-      GENRE_DATA[gName].creators = GENRE_DATA[gName].creators.filter(c => c && !['Searching...', 'Unknown', 'none'].includes(c));
-    }
-  });
+  // Performance Optimization: Runtime Set Map for O(1) Genre lookups
+  const GENRE_CREATOR_SETS = new Map();
+  const refreshGenreSets = () => {
+    GENRE_CREATOR_SETS.clear();
+    Object.keys(GENRE_DATA).forEach(gName => {
+      const creators = GENRE_DATA[gName].creators || [];
+      GENRE_CREATOR_SETS.set(gName, new Set(creators.filter(c => 
+        c && !['Searching...', 'Unknown', 'none'].includes(c)
+      )));
+    });
+  };
+  refreshGenreSets();
 
   // --- Data Mapping for DOM Fallback (v0.5.9) ---
   // Store creator and metadata info from network interception to use when DOM scraping fails
@@ -351,9 +356,9 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
   const saveFilters = () => {
     saveSet('fr_ncf_creators', BLOCKED_CREATORS);
-    saveSet('fr_ncf_allowed', ALLOWED_CREATORS);
     saveSet('fr_ncf_meta_tags', META_TEXT_TAGS);
     saveObj('fr_ncf_genres', GENRE_DATA);
+    refreshGenreSets();
     log('Filters saved to script storage.');
   };
 
@@ -965,10 +970,10 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     const regEntry = SESSION_REEL_REGISTRY.get(reelId);
     if ((!currentCreator || currentCreator === 'Searching...') && regEntry?.name && regEntry.name !== 'Unknown') currentCreator = regEntry.name;
 
-    if (ALLOWED_CREATORS.has(currentCreator)) return;
-
     const isBannedId = BANNED_VIDEO_IDS.has(reelId);
-    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)) : null;
+    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
+      GENRE_DATA[gName].blocked && GENRE_CREATOR_SETS.get(gName)?.has(currentCreator)
+    ) : null;
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
     const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
     
@@ -1054,7 +1059,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
                 if (reason === 'Genre') {
                   for (const [genreName, genreData] of Object.entries(GENRE_DATA)) {
-                    if (genreData.blocked && genreData.creators.includes(currentCreator)) {
+                    if (genreData.blocked && GENRE_CREATOR_SETS.get(genreName)?.has(currentCreator)) {
                       const genreButton = document.querySelector(`.fr-genre-tag[data-name="${genreName}"]`);
                       if (genreButton) flashGenreButton(genreButton);
                       break;
@@ -1778,7 +1783,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     genreKeys.forEach(name => {
       const g = GENRE_DATA[name];
-      const isMatch = currentCreator && g.creators.includes(currentCreator);
+      const isMatch = currentCreator && GENRE_CREATOR_SETS.get(name)?.has(currentCreator);
       const isBlocked = g.blocked;
       let tagClasses = ['fr-genre-tag'];
       if (name === STATS.managingGenre) tagClasses.push('managing');
@@ -1887,7 +1892,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           } else if (target.id === 'fr-btn-export') {
             const config = {
               creators: [...BLOCKED_CREATORS],
-              allowed: [...ALLOWED_CREATORS],
               meta_tags: [...META_TEXT_TAGS],
               genres: GENRE_DATA,
               version: GM_info.script.version
@@ -1912,7 +1916,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                   const data = JSON.parse(readerEvent.target.result);
                   if (data.creators) saveSet('fr_ncf_creators', new Set(data.creators));
                   if (data.meta_tags || data.ai_prefixes) saveSet('fr_ncf_meta_tags', new Set(data.meta_tags || data.ai_prefixes));
-                  if (data.allowed) saveSet('fr_ncf_allowed', new Set(data.allowed));
                   if (data.genres) saveObj('fr_ncf_genres', data.genres);
                   alert('Configuration imported successfully! Reloading...');
                   win.location.reload();
@@ -2077,7 +2080,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   // Helper: Extract common reel info and perform caching
   const extractReelInfo = (obj) => {
     if (!obj || typeof obj !== 'object') return { isReel: false };
-    const videoId = obj.video_id || obj.id || obj.video_id_for_unit || null;
+
+    // Object Pollution Guard: Discard Audio/Music/Ads immediately
+    const NOISE_TYPES = ['Audio', 'FBShortsAudio', 'Music', 'MusicVideo', 'Ad', 'Promotion'];
+    if (NOISE_TYPES.includes(obj.__typename)) return { isReel: false };
+
+    // Strict Typename Verification
+    const VALID_REEL_TYPES = ['ShortFormVideoContext', 'FBShortsReel', 'Reel'];
+    const isReel = VALID_REEL_TYPES.includes(obj.__typename);
+    if (!isReel) return { isReel: false };
+
+    const videoId = obj.video_id || obj.id || null;
     const creatorName = (
       obj.actors?.[0]?.name ||
       obj.owner?.name || obj.author?.name || obj.video_owner?.name ||
@@ -2096,13 +2109,12 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       maintainMapSize(CREATOR_DATA_MAP); maintainMapSize(METADATA_MAP);
     }
 
-    const isReel = !!videoId || obj.is_reel === true || ['Reel', 'FBShortsReel', 'ShortFormVideoContext'].includes(obj.__typename);
-    if (!isReel) return { isReel: false };
-
     setUIDirty('main');
 
     const isMetaMatch = combinedMeta && isMetaTagMatch(combinedMeta);
-    const matchedGenreName = creatorName ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(creatorName)) : null;
+    const matchedGenreName = creatorName ? Object.keys(GENRE_DATA).find(gName => 
+      GENRE_DATA[gName].blocked && GENRE_CREATOR_SETS.get(gName)?.has(creatorName)
+    ) : null;
 
     return { isReel: true, videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre: !!matchedGenreName, matchedGenreName };
   };
@@ -2123,8 +2135,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const info = extractReelInfo(obj);
     if (info.isReel) {
       const { videoId, creatorName, combinedMeta, isMetaMatch, isInBlockedGenre, matchedGenreName } = info;
-
-      if (ALLOWED_CREATORS.has(creatorName)) return obj;
 
       const shouldBlock = BLOCKED_CREATORS.has(creatorName) || isInBlockedGenre || isMetaMatch;
       if (shouldBlock) {
@@ -2272,8 +2282,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   };
 
   const calcBlockInfo = (reelId, currentCreator) => {
-    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => GENRE_DATA[gName].blocked && GENRE_DATA[gName].creators.includes(currentCreator)) : null;
-    if (ALLOWED_CREATORS.has(currentCreator)) return { shouldBlock: false };
+    const matchedGenre = currentCreator ? Object.keys(GENRE_DATA).find(gName => 
+      GENRE_DATA[gName].blocked && GENRE_CREATOR_SETS.get(gName)?.has(currentCreator)
+    ) : null;
     const isBlockedDirectly = currentCreator && BLOCKED_CREATORS.has(currentCreator);
     const isBannedId = reelId && BANNED_VIDEO_IDS.has(reelId);
     const shouldBlock = isBannedId || isBlockedDirectly || !!matchedGenre;
