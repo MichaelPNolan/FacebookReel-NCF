@@ -332,6 +332,10 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   }
   
   // Helper for flashing temporary messages
+  // Sentinel values that indicate creator name is not yet resolved
+  const INVALID_NAMES = ['Searching...', 'Unknown', 'none'];
+  const isValidCreator = (name) => name && !INVALID_NAMES.includes(name);
+
   const flashError = (msg) => {
     STATS.error = msg;
     updateUI();
@@ -1395,12 +1399,23 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const getReelAuthor = (node) => {
     if (!node) return null;
 
-    // 1. ARIA Check: "Reel by [Name]" or "Video by [Name]"
-    const ariaEl = node.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"]');
+    // 1. ARIA Check: "Reel by [Name]", "Video by [Name]", "Reel from [Name]", "[Name]'s Reel"
+    const ariaEl = node.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"], [aria-label^="Reel from"]');
     if (ariaEl) {
-      let name = ariaEl.getAttribute('aria-label').replace(/^(Reel|Video) by\s+/i, '');
+      let name = ariaEl.getAttribute('aria-label').replace(/^(Reel|Video)\s+(by|from)\s+/i, '');
       name = name.split('•')[0].split(' on Instagram')[0].trim();
       if (name) return name;
+    }
+
+    // 1b. Possessive pattern: "[Name]'s Reel" or "[Name]'s Video"
+    const allAria = node.querySelectorAll('[aria-label]');
+    for (const el of allAria) {
+      const label = el.getAttribute('aria-label') || '';
+      const possessiveMatch = label.match(/^([A-Z][\w\s.'-]+?)'?s\s+(Reel|Video|Post)\b/i);
+      if (possessiveMatch) {
+        const name = possessiveMatch[1].trim();
+        if (name.length >= 2) return name;
+      }
     }
 
     // 2 & 3. Anchor Traversal & Attribute Stability (Groups/Pages/Users)
@@ -1414,7 +1429,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!text || text.length < 2 || ['Follow', 'Following','Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
 
       // Check for Group, User, Page or Hovercard (Stable Attributes)
-      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com'].some(p => href.includes(p))) {
+      // Also match profile links with numeric IDs (/?id=XXXX) and direct profile paths
+      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com', '/?id='].some(p => href.includes(p))) {
         // Handle "Name · Posted in Group", "Name shared a video", or "Name • Instagram"
         let cleaned = text.split('·')[0].split('•')[0];
         cleaned = cleaned.split('Posted in')[0];
@@ -1546,7 +1562,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           setUIDirty('main'); setUIDirty('console'); updateUI();
         } else if (target.id === 'fr-btn-block-user') {
           const currentCreator = getCurrentCreatorFromDOM();
-          if (currentCreator && confirm(`Block creator: "${currentCreator}"?`)) {
+          if (isValidCreator(currentCreator) && confirm(`Block creator: "${currentCreator}"?`)) {
             BLOCKED_CREATORS.add(currentCreator);
             saveFilters();
             if (!SETTINGS.hideCounts) {
@@ -1570,8 +1586,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
               BANNED_VIDEO_IDS.add(STATS.currentReelId);
               evaluateSkipGate(true); // Force evaluation on manual click
             } else { skipToNextReel(activeVideo); }
-          } else if (!currentCreator) {
-            flashError('No creator detected!');
+          } else {
+            flashError('Creator name not established!');
           }
         } else if (target.id === 'fr-btn-genre-sort') {
           SETTINGS.genreSortMode = ((SETTINGS.genreSortMode || 0) + 1) % 3;
@@ -1584,7 +1600,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           const currentCreator = getCurrentCreatorFromDOM();
           // Toggle Logic: Add if missing, remove if present
           const gName = target.getAttribute('data-name');
-          if (currentCreator) {
+          if (isValidCreator(currentCreator)) {
             const index = GENRE_DATA[gName].creators.indexOf(currentCreator);
             // Color Toggling: If exists, remove. If not, add.
             if (index > -1) {
@@ -1634,8 +1650,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             }
             saveFilters();
             updateUI();
-          } else if (!currentCreator) {
-            flashError('No creator detected!');
+          } else {
+            flashError('Creator name not established!');
           }
         } else if (target.classList.contains('fr-genre-toggle')) {
           const gName = target.getAttribute('data-name');
@@ -2095,7 +2111,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       obj.actors?.[0]?.name ||
       obj.owner?.name || obj.author?.name || obj.video_owner?.name ||
       obj.owner?.display_name || obj.user?.name || obj.owner?.id ||
-      obj.persona?.name || ''
+      obj.persona?.name ||
+      // Timeline-originated fields: post-based GraphQL responses
+      obj.creation_story?.actor?.name ||
+      obj.attachments?.[0]?.media?.owner?.name ||
+      obj.comet_sections?.content?.story?.comet_sections?.actor_photo?.story?.actor?.name ||
+      obj.structured_informations?.[0]?.title?.text ||
+      ''
     ).trim();
 
     const msgText = obj.message?.text || '';
@@ -2430,8 +2452,28 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         skipToNextReel(media, false, reelId);
       }
     } else if (win.location.href.includes('reel') && !currentCreator && media) {
-      if (STATS.authorRetryCount < 15) {
+      if (STATS.authorRetryCount < 40) {
         STATS.authorRetryCount++;
+      }
+      // Debug: Log DOM structure when creator not found on /reels/ page (Fix for timeline-originated reels)
+      if (STATS.authorRetryCount === 5 || STATS.authorRetryCount === 20) {
+        log(`Creator detection debug (retry ${STATS.authorRetryCount}):`);
+        if (activeReel) {
+          const ariaEls = activeReel.querySelectorAll('[aria-label]');
+          log(`  aria-label elements: ${ariaEls.length}`);
+          ariaEls.forEach((el, i) => { if (i < 8) log(`    [${i}] ${el.tagName}: "${el.getAttribute('aria-label')}"`); });
+          const anchors = activeReel.querySelectorAll('a');
+          log(`  anchor elements: ${anchors.length}`);
+          anchors.forEach((a, i) => { if (i < 8) log(`    [${i}] href="${(a.getAttribute('href')||'').substring(0,60)}" text="${(a.textContent||'').trim().substring(0,40)}"`); });
+          const hovercards = activeReel.querySelectorAll('[data-hovercard]');
+          log(`  hovercard elements: ${hovercards.length}`);
+          const ncfCreator = activeReel.getAttribute('data-ncf-creator');
+          log(`  data-ncf-creator: ${ncfCreator || '(none)'}`);
+        }
+        const mapEntry = CREATOR_DATA_MAP.get(reelId);
+        log(`  CREATOR_DATA_MAP[${reelId}]: ${mapEntry || '(none)'}`);
+        const regEntry = SESSION_REEL_REGISTRY.get(reelId);
+        log(`  REGISTRY[${reelId}]: ${regEntry?.name || '(none)'}`);
       }
     }
   };
