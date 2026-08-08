@@ -1434,80 +1434,47 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const getReelAuthor = (node) => {
     if (!node) return null;
 
-    // CRITICAL: Search the video player FIRST (reel-specific DOM), not the outer post container.
-    // When a reel is shared in a group post, the outer container has the POST AUTHOR,
-    // not the REEL CREATOR. The video player has the actual reel content.
-    const videoPlayer = node.querySelector('[aria-label="Video player"]')?.closest('div') || node;
-
-    // Helper: extract creator name from a scope (searched element tree)
-    const NOISE_LABELS = ['Like', 'React', 'Comment', 'Share', 'Send', 'More', 'Menu', 'Close',
-      'Video player', 'Profile picture', 'Follow', 'Following', 'Suggested', 'Sponsored',
-      'Log In', 'See who reacted', 'Leave a comment', 'Hide post', 'Actions for',
-      'Play video', 'Play', 'Change', 'Settings', 'May be', 'image of', 'Reel by', 'Video by',
-      'Shared with', 'Public', 'Previous items', 'Next items', 'Volume', 'Remove Like'];
-
-    const extractFromScope = (scope) => {
-      const ariaEls = scope.querySelectorAll('[aria-label]');
-
-      // 1. Short aria-labels on A/SVG/IMG that look like creator names
-      for (const el of ariaEls) {
-        const tag = el.tagName;
-        if (tag !== 'SVG' && tag !== 'IMG' && tag !== 'A') continue;
-        const label = (el.getAttribute('aria-label') || '').trim();
-        if (!label || label.length < 2 || label.length > 60) continue;
-        if (NOISE_LABELS.some(nl => label.includes(nl))) continue;
-        if (/^[A-Z]/.test(label)) return label;
-      }
-
-      // 2. ARIA prefix: "Reel by [Name]", "Video by [Name]", "Reel from [Name]"
-      const ariaEl = scope.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"], [aria-label^="Reel from"]');
-      if (ariaEl) {
-        let name = ariaEl.getAttribute('aria-label').replace(/^(Reel|Video)\s+(by|from)\s+/i, '');
-        name = name.split('•')[0].split(' on Instagram')[0].trim();
-        if (name) return name;
-      }
-
-      // 3. Anchor Traversal — user/person links
-      const NOISE_TEXT = ['Follow', 'Following', 'Suggested', 'Sponsored', 'Profile picture', 'Log In'];
-      const cleanLinkText = (text) => {
-        let c = text.split('·')[0].split('•')[0];
-        c = c.split('Posted in')[0].split('shared a')[0].trim();
-        return c;
-      };
-      const links = Array.from(scope.querySelectorAll('a'));
-      for (const link of links) {
-        const text = (link.innerText || link.textContent || '').trim();
-        const href = link.getAttribute('href') || '';
-        const hasHovercard = link.hasAttribute('data-hovercard');
-        if (!text || text.length < 2 || NOISE_TEXT.some(s => text.includes(s))) continue;
-        if (hasHovercard || href.includes('/user/') || href.includes('/profile.php') || href.includes('/?id=') ||
-            /^https?:\/\/(www\.)?facebook\.com\/[A-Za-z][A-Za-z0-9.]{2,}(?:\?|$)/.test(href)) {
-          const cleaned = cleanLinkText(text);
-          if (cleaned) return cleaned;
-        }
-      }
-
-      // 4. "Actions for this post by [Name]" — last resort
-      for (const el of ariaEls) {
-        const label = el.getAttribute('aria-label') || '';
-        const actionsMatch = label.match(/\bActions\s+for\b.*?\bby\s+(.+)/i);
-        if (actionsMatch) {
-          const name = actionsMatch[1].split('·')[0].split('•')[0].trim();
-          if (name.length >= 2) return name;
-        }
-      }
-
-      return null;
-    };
-
-    // Step 1: Search video player scope (reel-specific content)
-    if (videoPlayer !== node) {
-      const name = extractFromScope(videoPlayer);
+    // 1. ARIA Check: "Reel by [Name]", "Video by [Name]", "Reel from [Name]", "[Name]'s Reel"
+    const ariaEl = node.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"], [aria-label^="Reel from"]');
+    if (ariaEl) {
+      let name = ariaEl.getAttribute('aria-label').replace(/^(Reel|Video)\s+(by|from)\s+/i, '');
+      name = name.split('•')[0].split(' on Instagram')[0].trim();
       if (name) return name;
     }
 
-    // Step 2: Fallback to full container (covers non-embedded reels)
-    return extractFromScope(node);
+    // 1b. Possessive pattern: "[Name]'s Reel" or "[Name]'s Video"
+    const allAria = node.querySelectorAll('[aria-label]');
+    for (const el of allAria) {
+      const label = el.getAttribute('aria-label') || '';
+      const possessiveMatch = label.match(/^([A-Z][\w\s.'-]+?)'?s\s+(Reel|Video|Post)\b/i);
+      if (possessiveMatch) {
+        const name = possessiveMatch[1].trim();
+        if (name.length >= 2) return name;
+      }
+    }
+
+    // 2 & 3. Anchor Traversal & Attribute Stability (Groups/Pages/Users)
+    const links = Array.from(node.querySelectorAll('a'));
+    for (const link of links) {
+      const text = (link.innerText || link.textContent || '').trim();
+      const href = link.getAttribute('href') || '';
+      const hasHovercard = link.hasAttribute('data-hovercard');
+
+      // Filter out generic UI noise
+      if (!text || text.length < 2 || ['Follow', 'Following','Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
+
+      // Check for Group, User, Page or Hovercard (Stable Attributes)
+      // Also match profile links with numeric IDs (/?id=XXXX) and direct profile paths
+      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com', '/?id='].some(p => href.includes(p))) {
+        // Handle "Name · Posted in Group", "Name shared a video", or "Name • Instagram"
+        let cleaned = text.split('·')[0].split('•')[0];
+        cleaned = cleaned.split('Posted in')[0];
+        cleaned = cleaned.split('shared a')[0];
+        cleaned = cleaned.trim();
+        if (cleaned) return cleaned;
+      }
+    }
+    return null;
   };
 
   /**
