@@ -2622,8 +2622,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 300);
       setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 800); 
     } else if (media && media.src && media.src !== STATS.currentVideoSrc) {
-      // Backup Detection: Source change (handles same ID but different content if FB reuses nodes)
+      // Backup Detection: Video source changed — new reel even if ID didn't change
+      // This handles timeline-originated reels where the URL-based ID stays the same
+      log(`Video source changed: ${STATS.currentVideoSrc?.substring(0, 40)} -> ${media.src?.substring(0, 40)}`);
       STATS.currentVideoSrc = media.src;
+      cachedCreator = null;
+      STATS.authorRetryCount = 0;
+      STATS.lastMetaContext = null;
+      STATS.activeMetadataSet?.clear?.();
+      // Force re-detection on next heartbeat
+      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 300);
+      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 800);
       setUIDirty('main');
       updateUI();
     }
