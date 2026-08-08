@@ -1464,8 +1464,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!text || text.length < 2 || ['Follow', 'Following','Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
 
       // Check for Group, User, Page or Hovercard (Stable Attributes)
-      // Also match profile links with numeric IDs (/?id=XXXX) and direct profile paths
-      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com', '/?id='].some(p => href.includes(p))) {
+      // Also match profile links with numeric IDs (/?id=XXXX), direct profile paths, and vanity URLs
+      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com', '/?id='].some(p => href.includes(p)) ||
+          /^https?:\/\/(www\.)?facebook\.com\/[A-Za-z][A-Za-z0-9.]{2,}(?:\?|$)/.test(href)) {
         // Handle "Name · Posted in Group", "Name shared a video", or "Name • Instagram"
         let cleaned = text.split('·')[0].split('•')[0];
         cleaned = cleaned.split('Posted in')[0];
