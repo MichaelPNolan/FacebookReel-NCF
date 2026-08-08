@@ -1448,11 +1448,17 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!s || s.length < 2 || s.length > 80) return false;
       const lower = s.toLowerCase();
       // Reject UI labels, actions, system text
-      if (/^(actions for|see owner|hide post|shared with|video player|leave a|send this|play |change |settings|previous|next items|like:|react|comment|subscribe|search reel)/i.test(lower)) return false;
-      if (['follow', 'following', 'suggested', 'sponsored', 'profile picture', 'log in', 'subscribe'].some(n => lower === n)) return false;
+      if (/^(actions for|see owner|hide post|shared with|video player|leave a|send this|play |change |settings|previous|next items|like:|react|comment|subscribe|search reel|view story)/i.test(lower)) return false;
+      if (['follow', 'following', 'suggested', 'sponsored', 'profile picture', 'log in', 'subscribe', 'view story'].some(n => lower === n)) return false;
       // Must contain at least one letter
       if (!/[a-zA-Z]/.test(s)) return false;
       return true;
+    };
+
+    // Strip trailing UI text from names (e.g. "Frank Niu View story" -> "Frank Niu")
+    const cleanCreatorName = (s) => {
+      if (!s) return s;
+      return s.replace(/\s*(view story|see owner profile|subscribe|follow|shared with public)\s*$/i, '').trim();
     };
 
     // 1. ARIA Check: "Reel by [Name]", "Video by [Name]", "Reel from [Name]"
@@ -1481,27 +1487,28 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     for (const el of allAria) {
       const tag = el.tagName;
       if (tag !== 'A' && tag !== 'SVG' && tag !== 'IMG') continue;
-      const label = (el.getAttribute('aria-label') || '').trim();
+      const raw = (el.getAttribute('aria-label') || '').trim();
+      const label = cleanCreatorName(raw);
       if (!label || !isPlausibleCreatorName(label) || label.length > 60 || !/^[A-Z]/.test(label)) continue;
-      if (postAuthor && label === postAuthor) continue; // Skip post author
+      if (postAuthor && label === postAuthor) continue;
       return label;
     }
 
     // 2. Anchor Traversal — profile links with text content
     const links = Array.from(node.querySelectorAll('a'));
     for (const link of links) {
-      const text = (link.innerText || link.textContent || '').trim();
+      const rawText = (link.innerText || link.textContent || '').trim();
+      const text = cleanCreatorName(rawText);
       const href = link.getAttribute('href') || '';
       const hasHovercard = link.hasAttribute('data-hovercard');
 
       if (!isPlausibleCreatorName(text)) continue;
 
-      // Check for profile-link href patterns
       if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com', '/?id='].some(p => href.includes(p)) ||
           /^https?:\/\/(www\.)?facebook\.com\/[A-Za-z][A-Za-z0-9.]{2,}(?:\?|$)/.test(href)) {
         let cleaned = text.split('·')[0].split('•')[0];
         cleaned = cleaned.split('Posted in')[0].split('shared a')[0];
-        cleaned = cleaned.trim();
+        cleaned = cleanCreatorName(cleaned.trim());
         if (cleaned && isPlausibleCreatorName(cleaned)) return cleaned;
       }
     }
