@@ -1434,47 +1434,56 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const getReelAuthor = (node) => {
     if (!node) return null;
 
-    // 1. ARIA Check: "Reel by [Name]", "Video by [Name]", "Reel from [Name]", "[Name]'s Reel"
+    // Validate: reject strings that are clearly not person/page names
+    const isPlausibleCreatorName = (s) => {
+      if (!s || s.length < 2 || s.length > 80) return false;
+      const lower = s.toLowerCase();
+      // Reject UI labels, actions, system text
+      if (/^(actions for|see owner|hide post|shared with|video player|leave a|send this|play |change |settings|previous|next items|like:|react|comment|subscribe|search reel)/i.test(lower)) return false;
+      if (['follow', 'following', 'suggested', 'sponsored', 'profile picture', 'log in', 'subscribe'].some(n => lower === n)) return false;
+      // Must contain at least one letter
+      if (!/[a-zA-Z]/.test(s)) return false;
+      return true;
+    };
+
+    // 1. ARIA Check: "Reel by [Name]", "Video by [Name]", "Reel from [Name]"
     const ariaEl = node.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"], [aria-label^="Reel from"]');
     if (ariaEl) {
       let name = ariaEl.getAttribute('aria-label').replace(/^(Reel|Video)\s+(by|from)\s+/i, '');
       name = name.split('•')[0].split(' on Instagram')[0].trim();
-      if (name) return name;
+      if (name && isPlausibleCreatorName(name)) return name;
     }
 
-    // 1b. Possessive pattern: "[Name]'s Reel" or "[Name]'s Video"
-    const allAria = node.querySelectorAll('[aria-label]');
-    for (const el of allAria) {
-      const label = el.getAttribute('aria-label') || '';
-      const possessiveMatch = label.match(/^([A-Z][\w\s.'-]+?)'?s\s+(Reel|Video|Post)\b/i);
-      if (possessiveMatch) {
-        const name = possessiveMatch[1].trim();
-        if (name.length >= 2) return name;
-      }
-    }
-
-    // 2 & 3. Anchor Traversal & Attribute Stability (Groups/Pages/Users)
+    // 2. Anchor Traversal — profile links with text content
     const links = Array.from(node.querySelectorAll('a'));
     for (const link of links) {
       const text = (link.innerText || link.textContent || '').trim();
       const href = link.getAttribute('href') || '';
       const hasHovercard = link.hasAttribute('data-hovercard');
 
-      // Filter out generic UI noise
-      if (!text || text.length < 2 || ['Follow', 'Following','Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
+      if (!isPlausibleCreatorName(text)) continue;
 
-      // Check for Group, User, Page or Hovercard (Stable Attributes)
-      // Also match profile links with numeric IDs (/?id=XXXX), direct profile paths, and vanity URLs
+      // Check for profile-link href patterns
       if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com', '/?id='].some(p => href.includes(p)) ||
           /^https?:\/\/(www\.)?facebook\.com\/[A-Za-z][A-Za-z0-9.]{2,}(?:\?|$)/.test(href)) {
-        // Handle "Name · Posted in Group", "Name shared a video", or "Name • Instagram"
         let cleaned = text.split('·')[0].split('•')[0];
-        cleaned = cleaned.split('Posted in')[0];
-        cleaned = cleaned.split('shared a')[0];
+        cleaned = cleaned.split('Posted in')[0].split('shared a')[0];
         cleaned = cleaned.trim();
-        if (cleaned) return cleaned;
+        if (cleaned && isPlausibleCreatorName(cleaned)) return cleaned;
       }
     }
+
+    // 3. Possessive pattern: "[Name]'s Reel" or "[Name]'s Video"
+    const allAria = node.querySelectorAll('[aria-label]');
+    for (const el of allAria) {
+      const label = el.getAttribute('aria-label') || '';
+      const possessiveMatch = label.match(/^([A-Z][\w\s.'-]+?)'?s\s+(Reel|Video|Post)\b/i);
+      if (possessiveMatch) {
+        const name = possessiveMatch[1].trim();
+        if (isPlausibleCreatorName(name)) return name;
+      }
+    }
+
     return null;
   };
 
