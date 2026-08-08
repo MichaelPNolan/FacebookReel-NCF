@@ -1454,6 +1454,15 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (name && isPlausibleCreatorName(name)) return name;
     }
 
+    // 1b. Aria-labels on A/SVG/IMG elements — profile pictures and profile links
+    const allAria = node.querySelectorAll('[aria-label]');
+    for (const el of allAria) {
+      const tag = el.tagName;
+      if (tag !== 'A' && tag !== 'SVG' && tag !== 'IMG') continue;
+      const label = (el.getAttribute('aria-label') || '').trim();
+      if (label && isPlausibleCreatorName(label) && label.length <= 60 && /^[A-Z]/.test(label)) return label;
+    }
+
     // 2. Anchor Traversal — profile links with text content
     const links = Array.from(node.querySelectorAll('a'));
     for (const link of links) {
@@ -1474,7 +1483,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     // 3. Possessive pattern: "[Name]'s Reel" or "[Name]'s Video"
-    const allAria = node.querySelectorAll('[aria-label]');
     for (const el of allAria) {
       const label = el.getAttribute('aria-label') || '';
       const possessiveMatch = label.match(/^([A-Z][\w\s.'-]+?)'?s\s+(Reel|Video|Post)\b/i);
