@@ -1454,13 +1454,28 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (name && isPlausibleCreatorName(name)) return name;
     }
 
-    // 1b. Aria-labels on A/SVG/IMG elements — profile pictures and profile links
     const allAria = node.querySelectorAll('[aria-label]');
+
+    // 1b. Detect post author from "Actions for this post by [Name]" — skip this name
+    let postAuthor = null;
+    for (const el of allAria) {
+      const label = el.getAttribute('aria-label') || '';
+      const actionsMatch = label.match(/\bActions\s+for\b.*?\bby\s+(.+)/i);
+      if (actionsMatch) {
+        postAuthor = actionsMatch[1].split('·')[0].split('•')[0].trim();
+        break;
+      }
+    }
+
+    // 1c. Aria-labels on A/SVG/IMG elements — profile pictures and profile links
+    // Skip the post author (who shared the reel) to find the actual reel creator
     for (const el of allAria) {
       const tag = el.tagName;
       if (tag !== 'A' && tag !== 'SVG' && tag !== 'IMG') continue;
       const label = (el.getAttribute('aria-label') || '').trim();
-      if (label && isPlausibleCreatorName(label) && label.length <= 60 && /^[A-Z]/.test(label)) return label;
+      if (!label || !isPlausibleCreatorName(label) || label.length > 60 || !/^[A-Z]/.test(label)) continue;
+      if (postAuthor && label === postAuthor) continue; // Skip post author
+      return label;
     }
 
     // 2. Anchor Traversal — profile links with text content
