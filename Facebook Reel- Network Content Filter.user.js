@@ -324,7 +324,12 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     }
 
     const handleScroll = () => {
-      const currentScrollTop = scrollContainer.scrollTop || document.documentElement.scrollTop || 0;
+      // Read scroll position from multiple sources — reels page may scroll via different elements
+      const currentScrollTop = Math.max(
+        scrollContainer.scrollTop || 0,
+        document.documentElement.scrollTop || 0,
+        document.body.scrollTop || 0
+      );
       const scrollDelta = currentScrollTop - lastScrollTop;
       
       if (Math.abs(scrollDelta) > SCROLL_BACK_THRESHOLD) {
