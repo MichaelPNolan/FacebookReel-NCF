@@ -139,11 +139,15 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     log(`Timeline cache saved: ${reelId} -> ${creatorName}`);
   };
 
-  const getTimelineCreator = (reelId) => {
+  // Consume: returns cached name and removes the entry to prevent stale reuse
+  const consumeTimelineCreator = (reelId) => {
     const entry = TIMELINE_CREATOR_CACHE[reelId];
     if (entry && (Date.now() - entry.ts) < 300000) {
-      log(`Timeline cache hit: ${reelId} -> ${entry.name}`);
-      return entry.name;
+      const name = entry.name;
+      delete TIMELINE_CREATOR_CACHE[reelId];
+      GM_setValue('fr_ncf_timeline_cache', TIMELINE_CREATOR_CACHE);
+      log(`Timeline cache consumed: ${reelId} -> ${name}`);
+      return name;
     }
     return null;
   };
@@ -1528,12 +1532,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       updateReelRegistry(id, name);
     }
 
-    // PERSISTENCE: Fallback to timeline cache (creator persisted across ?s=single_unit reload)
-    if (!name && id) {
-      const cached = getTimelineCreator(id);
+    // PERSISTENCE: Fallback to timeline cache (consumed on use, only after reload)
+    if (!name && id && !isTimelineOriginated()) {
+      const cached = consumeTimelineCreator(id);
       if (cached) {
         name = cached;
         updateReelRegistry(id, name);
+        addToLog(name, 'Timeline (cached s=single_unit)', 'dom');
       }
     }
 
@@ -2526,9 +2531,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       
       // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
         const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
+        const timelineCached = !isTimelineOriginated() ? consumeTimelineCreator(effectiveId) : null;
+        if (timelineCached) addToLog(timelineCached, 'Timeline (cached s=single_unit)', 'dom');
         let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown')
           ? registryEntry.name
-          : (CREATOR_DATA_MAP.get(effectiveId) || getTimelineCreator(effectiveId) || 'Searching...');
+          : (CREATOR_DATA_MAP.get(effectiveId) || timelineCached || 'Searching...');
 
       // Only trust the DOM for the name if the physical card ID matches our effective identity
       if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId) {
