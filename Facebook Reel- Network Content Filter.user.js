@@ -318,45 +318,44 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
                             main;
 
     if (!scrollContainer) {
+      // Retry: DOM may not be ready yet (especially after timeline->reels navigation)
       setTimeout(initScrollBackDetection, 1000);
       return;
     }
-    
-    scrollContainer.addEventListener('scroll', () => {
-      const currentScrollTop = scrollContainer.scrollTop;
+
+    const handleScroll = () => {
+      const currentScrollTop = scrollContainer.scrollTop || document.documentElement.scrollTop || 0;
       const scrollDelta = currentScrollTop - lastScrollTop;
       
-      // Only update scroll direction on meaningful deltas
       if (Math.abs(scrollDelta) > SCROLL_BACK_THRESHOLD) {
         if (scrollDelta < 0) {
-          // Scrolling up (negative delta) - user is manually going back
           isScrollingUp = true;
-          ScrollStateManager.setState(1); // SCROLLING_UP state
+          ScrollStateManager.setState(1);
           clearTimeout(scrollBackTimeout);
-          // CRITICAL: Reset skip state when user initiates scroll-back
-          // This prevents brute-force auto-scroll fallback from triggering
           STATS.isSkipping = false;
           STATS.skipAttemptCount = 0; 
           log('Scroll-back detected: Scroll up in progress');
         } else if (scrollDelta > 0) {
-          // Scrolling down (positive delta) - normal feed navigation
-          // Reset scroll-back state when user scrolls down
           isScrollingUp = false;
-          ScrollStateManager.setState(2); // SCROLLING_DOWN state
+          ScrollStateManager.setState(2);
           clearTimeout(scrollBackTimeout);
           log('Scroll-back cleared: User scrolled down');
         }
       }
       
-      // Reset isScrollingUp after 1500ms of no scroll activity 
       clearTimeout(scrollBackTimeout);
       scrollBackTimeout = setTimeout(() => {
         isScrollingUp = false;
-        console.log('[FR-NCF] Scroll-back timeout: isScrollingUp reset to false');
       }, 1500);
       
       lastScrollTop = currentScrollTop;
-    }, { passive: true });
+    };
+
+    // Attach to the detected scroll container
+    scrollContainer.addEventListener('scroll', handleScroll, { passive: true });
+    // Also attach to window as fallback (reels page may scroll via window)
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    log('Scroll-back detection initialized');
   };
   
   // Initialize scroll detection once DOM is ready
@@ -1119,8 +1118,18 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
     // Only observe new elements, don't repeatedly observe same elements
     const observeContainers = () => {
-      const containers = document.querySelectorAll('div[role="article"], div[data-testid="reel_container"]');
-      containers.forEach(el => {
+      // Match containers by role/attribute, and also find containers via video elements
+      // (timeline-originated reels may not have role="article" or data-testid)
+      const explicit = document.querySelectorAll('div[role="article"], div[data-testid="reel_container"]');
+      const viaVideo = document.querySelectorAll('div[role="main"] video');
+      const allContainers = new Set();
+      explicit.forEach(el => allContainers.add(el));
+      viaVideo.forEach(v => {
+        const container = v.closest('div[role="article"], div[data-testid="reel_container"]') ||
+                          v.closest('div[role="main"] > div > div');
+        if (container) allContainers.add(container);
+      });
+      allContainers.forEach(el => {
         if (!observedElements.has(el)) {
           observer.observe(el);
           observedElements.add(el);
