@@ -1952,6 +1952,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             a.click();
             URL.revokeObjectURL(url);
             flashError('Pattern report downloaded!');
+          } else if (target.id === 'fr-btn-dump-debug') {
+            collectDebugSnapshot(getActiveReel(), STATS.currentReelId, 'manual_button');
+            downloadDebugDump();
           } else if (target.id === 'fr-set-debug-mode') {
             SETTINGS.debugMode = !SETTINGS.debugMode; saveSettings();
             flashError(`Debug mode: ${SETTINGS.debugMode ? 'ON' : 'OFF'}`);
@@ -1975,7 +1978,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         const metaTagsHtml = [...META_TEXT_TAGS].map(t => `<div class="fr-secondary-item"><span style="font-size:9px; color:#fff;">${t}</span><button class="fr-meta-tag-remove fr-btn-main" data-tag="${t}" style="color:#ff4141; border-color:#411;">DEL</button></div>`).join('');
         manager.innerHTML = `<div class="fr-secondary-header meta"><strong style="color:#ffff00;">META TEXT TAGS</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div style="max-height: 200px; overflow-y: auto; margin-bottom: 8px;">${metaTagsHtml || '<div style="color:gray; font-style:italic;">No tags defined</div>'}</div><button id="fr-btn-add-meta-tag" class="fr-btn-main" style="width:100%;">+ Add Meta Tag</button>`;
       } else if (STATS.isOptionsOpen) {
-        manager.innerHTML = `<div class="fr-secondary-header meta"><strong style="color:#ffff00;">OPTIONS</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div class="fr-option-row" id="fr-set-hide-counts"><input type="checkbox" ${SETTINGS.hideCounts ? 'checked' : ''}><span>?hide counts</span></div><div class="fr-option-row" id="fr-set-hide-curr"><input type="checkbox" ${SETTINGS.hideCurr ? 'checked' : ''}><span>?hide current</span></div><div class="fr-option-row" id="fr-set-hide-last" style="margin-bottom:10px;"><input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''}><span>?hide last</span></div><div class="fr-option-row" id="fr-set-debug-mode"><input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''}><span>🔍 Debug Mode</span></div><div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;" class="fr-btn-column"><button id="fr-btn-new-genre" class="fr-btn-main" style="width:100%;">+ New Genre</button><button id="fr-btn-export" class="fr-btn-main" style="width:100%;">Export JSON</button><button id="fr-btn-import" class="fr-btn-main" style="width:100%;">Import JSON</button><button id="fr-btn-pattern-report" class="fr-btn-main" style="width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button></div>`;
+        manager.innerHTML = `<div class="fr-secondary-header meta"><strong style="color:#ffff00;">OPTIONS</strong><button id="fr-manager-close" style="background:none; border:none; color:#aaa; cursor:pointer;">CLOSE</button></div><div class="fr-option-row" id="fr-set-hide-counts"><input type="checkbox" ${SETTINGS.hideCounts ? 'checked' : ''}><span>?hide counts</span></div><div class="fr-option-row" id="fr-set-hide-curr"><input type="checkbox" ${SETTINGS.hideCurr ? 'checked' : ''}><span>?hide current</span></div><div class="fr-option-row" id="fr-set-hide-last" style="margin-bottom:10px;"><input type="checkbox" ${SETTINGS.hideLast ? 'checked' : ''}><span>?hide last</span></div><div class="fr-option-row" id="fr-set-debug-mode"><input type="checkbox" ${SETTINGS.debugMode ? 'checked' : ''}><span>🔍 Debug Mode</span></div><div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid #333; padding-top:8px;" class="fr-btn-column"><button id="fr-btn-new-genre" class="fr-btn-main" style="width:100%;">+ New Genre</button><button id="fr-btn-export" class="fr-btn-main" style="width:100%;">Export JSON</button><button id="fr-btn-import" class="fr-btn-main" style="width:100%;">Import JSON</button><button id="fr-btn-pattern-report" class="fr-btn-main" style="width:100%; background:#516; border-color:#8f6;">🧬 Patterns</button><button id="fr-btn-dump-debug" class="fr-btn-main" style="width:100%; background:#535; border-color:#8a8;">Dump Debug</button></div>`;
       }
       manager.scrollTop = savedScrollTop;
     } else if (manager) {
@@ -2314,6 +2317,122 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     return { matchedGenre, isBlockedDirectly, isBannedId, shouldBlock, reason };
   };
 
+  // --- Debug Dump System ---
+  // Collects diagnostic snapshots when creator detection fails, downloadable as a file
+  const DEBUG_DUMP_LINES = [];
+  let debugDumpCount = 0;
+
+  const collectDebugSnapshot = (activeReel, reelId, trigger) => {
+    const lines = [];
+    const ts = new Date().toISOString();
+    lines.push(`\n=== DEBUG SNAPSHOT [${trigger}] at ${ts} ===`);
+    lines.push(`URL: ${win.location.href}`);
+    lines.push(`Current Reel ID: ${reelId || '(none)'}`);
+    lines.push(`Current Creator: ${getCachedCreator() || '(null)'}`);
+    lines.push(`authorRetryCount: ${STATS.authorRetryCount}`);
+
+    // Network map & registry
+    const mapEntry = CREATOR_DATA_MAP.get(reelId);
+    lines.push(`CREATOR_DATA_MAP[${reelId}]: ${mapEntry || '(none)'}`);
+    const regEntry = SESSION_REEL_REGISTRY.get(reelId);
+    lines.push(`REGISTRY[${reelId}]: name=${regEntry?.name || '(none)'}, blocked=${regEntry?.isBlocked || false}`);
+
+    // Banned IDs
+    lines.push(`BANNED_VIDEO_IDS has reelId: ${BANNED_VIDEO_IDS.has(reelId)}`);
+    lines.push(`BLOCKED_CREATORS size: ${BLOCKED_CREATORS.size}`);
+
+    if (activeReel) {
+      lines.push(`\n--- Active Reel Container ---`);
+      lines.push(`tagName: ${activeReel.tagName}, role: ${activeReel.getAttribute('role') || '(none)'}`);
+      lines.push(`data-ncf-creator: ${activeReel.getAttribute('data-ncf-creator') || '(none)'}`);
+      lines.push(`data-ncf-id: ${activeReel.getAttribute('data-ncf-id') || '(none)'}`);
+      lines.push(`data-video-id: ${activeReel.getAttribute('data-video-id') || '(none)'}`);
+
+      // ARIA labels
+      const ariaEls = activeReel.querySelectorAll('[aria-label]');
+      lines.push(`\naria-label elements: ${ariaEls.length}`);
+      ariaEls.forEach((el, i) => {
+        if (i < 12) lines.push(`  [${i}] ${el.tagName}: "${el.getAttribute('aria-label')}"`);
+      });
+
+      // Anchors
+      const anchors = activeReel.querySelectorAll('a');
+      lines.push(`\nanchor elements: ${anchors.length}`);
+      anchors.forEach((a, i) => {
+        if (i < 12) {
+          const href = (a.getAttribute('href') || '').substring(0, 80);
+          const text = (a.textContent || '').trim().substring(0, 50);
+          const hc = a.hasAttribute('data-hovercard') ? ' [hovercard]' : '';
+          lines.push(`  [${i}] href="${href}" text="${text}"${hc}`);
+        }
+      });
+
+      // Hovercards
+      const hovercards = activeReel.querySelectorAll('[data-hovercard]');
+      lines.push(`\nhovercard elements: ${hovercards.length}`);
+
+      // Data attributes on container
+      const dataAttrs = [];
+      for (const attr of activeReel.attributes) {
+        if (attr.name.startsWith('data-')) dataAttrs.push(`${attr.name}="${attr.value}"`);
+      }
+      lines.push(`\ndata-* attributes on container: ${dataAttrs.length}`);
+      dataAttrs.forEach((da, i) => { if (i < 10) lines.push(`  ${da}`); });
+
+      // First-level children summary
+      const children = activeReel.children;
+      lines.push(`\nfirst-level children: ${children.length}`);
+      for (let i = 0; i < Math.min(8, children.length); i++) {
+        const c = children[i];
+        const role = c.getAttribute('role') || '';
+        const aria = c.getAttribute('aria-label') || '';
+        lines.push(`  [${i}] ${c.tagName}${role ? ' role=' + role : ''}${aria ? ' aria="' + aria.substring(0, 60) + '"' : ''}`);
+      }
+    } else {
+      lines.push(`\n--- No activeReel found ---`);
+    }
+
+    // Recent CREATOR_DATA_MAP entries for context
+    lines.push(`\n--- Recent CREATOR_DATA_MAP entries (last 5) ---`);
+    let count = 0;
+    const entries = [...CREATOR_DATA_MAP.entries()].slice(-5);
+    entries.forEach(([id, name]) => { lines.push(`  ${id} -> ${name}`); count++; });
+    if (count === 0) lines.push(`  (map is empty)`);
+
+    DEBUG_DUMP_LINES.push(lines.join('\n'));
+    debugDumpCount++;
+    log(`Debug snapshot collected (${debugDumpCount} total): ${trigger}`);
+  };
+
+  const downloadDebugDump = () => {
+    if (DEBUG_DUMP_LINES.length === 0) {
+      flashError('No debug data collected yet!');
+      return;
+    }
+    const now = new Date();
+    const dateStr = now.toISOString().split('T')[0];
+    const header = [
+      `Facebook Reel NCF - Debug Dump`,
+      `Generated: ${now.toISOString()}`,
+      `Script Version: 1.1.9`,
+      `Snapshots collected: ${DEBUG_DUMP_LINES.length}`,
+      `URL at dump time: ${win.location.href}`,
+      `${'='.repeat(60)}`
+    ].join('\n');
+
+    const body = header + '\n\n' + DEBUG_DUMP_LINES.join('\n\n' + '='.repeat(60) + '\n\n');
+    const blob = new Blob([body], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ReelFilterDump-${dateStr}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    log(`Debug dump downloaded: ReelFilterDump-${dateStr}.txt (${DEBUG_DUMP_LINES.length} snapshots)`);
+  };
+
   /**
    * Logic to check the current Reel and skip if necessary
    */
@@ -2455,25 +2574,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (STATS.authorRetryCount < 40) {
         STATS.authorRetryCount++;
       }
-      // Debug: Log DOM structure when creator not found on /reels/ page (Fix for timeline-originated reels)
-      if (STATS.authorRetryCount === 5 || STATS.authorRetryCount === 20) {
-        log(`Creator detection debug (retry ${STATS.authorRetryCount}):`);
-        if (activeReel) {
-          const ariaEls = activeReel.querySelectorAll('[aria-label]');
-          log(`  aria-label elements: ${ariaEls.length}`);
-          ariaEls.forEach((el, i) => { if (i < 8) log(`    [${i}] ${el.tagName}: "${el.getAttribute('aria-label')}"`); });
-          const anchors = activeReel.querySelectorAll('a');
-          log(`  anchor elements: ${anchors.length}`);
-          anchors.forEach((a, i) => { if (i < 8) log(`    [${i}] href="${(a.getAttribute('href')||'').substring(0,60)}" text="${(a.textContent||'').trim().substring(0,40)}"`); });
-          const hovercards = activeReel.querySelectorAll('[data-hovercard]');
-          log(`  hovercard elements: ${hovercards.length}`);
-          const ncfCreator = activeReel.getAttribute('data-ncf-creator');
-          log(`  data-ncf-creator: ${ncfCreator || '(none)'}`);
-        }
-        const mapEntry = CREATOR_DATA_MAP.get(reelId);
-        log(`  CREATOR_DATA_MAP[${reelId}]: ${mapEntry || '(none)'}`);
-        const regEntry = SESSION_REEL_REGISTRY.get(reelId);
-        log(`  REGISTRY[${reelId}]: ${regEntry?.name || '(none)'}`);
+      // Collect debug data for file dump when creator not found on /reels/ page
+      if (STATS.authorRetryCount === 5 || STATS.authorRetryCount === 25) {
+        collectDebugSnapshot(activeReel, reelId, `retry_${STATS.authorRetryCount}`);
       }
     }
   };
