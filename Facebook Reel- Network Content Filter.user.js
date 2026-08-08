@@ -2546,10 +2546,23 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   /**
    * Logic to check the current Reel and skip if necessary
    */
+  let lastKnownUrl = '';
   const checkAndEnforceSkip = () => {
     const activeReel = getActiveReel();
     const reelId = getReelId(activeReel);
     const media = activeReel?.querySelector('video, audio');
+
+    // URL change = different reel. Force full cache invalidation.
+    const currentUrl = win.location.href;
+    if (currentUrl !== lastKnownUrl) {
+      log(`URL changed: ${lastKnownUrl.substring(0, 60)} -> ${currentUrl.substring(0, 60)}`);
+      lastKnownUrl = currentUrl;
+      cachedCreator = null;
+      lastCachedId = null;
+      STATS.authorRetryCount = 0;
+      STATS.lastMetaContext = null;
+      if (STATS.activeMetadataSet) STATS.activeMetadataSet = new Set();
+    }
 
     // --- 0.7.8 Simplified Identity Tracking ---
     const effectiveId = getEffectiveId(activeReel);
