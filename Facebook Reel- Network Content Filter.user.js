@@ -1399,7 +1399,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const getReelAuthor = (node) => {
     if (!node) return null;
 
-    // 1. ARIA Check: "Reel by [Name]", "Video by [Name]", "Reel from [Name]", "[Name]'s Reel"
+    // 1. ARIA Check: "Reel by [Name]", "Video by [Name]", "Reel from [Name]"
     const ariaEl = node.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"], [aria-label^="Reel from"]');
     if (ariaEl) {
       let name = ariaEl.getAttribute('aria-label').replace(/^(Reel|Video)\s+(by|from)\s+/i, '');
@@ -1407,8 +1407,19 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (name) return name;
     }
 
-    // 1b. Possessive pattern: "[Name]'s Reel" or "[Name]'s Video"
+    // 1b. "Actions for this post by [Name]" — extract creator from Facebook post actions DIV
     const allAria = node.querySelectorAll('[aria-label]');
+    for (const el of allAria) {
+      const label = el.getAttribute('aria-label') || '';
+      // Match "Actions for this post by X" — the name is after " by "
+      const actionsMatch = label.match(/\bActions\s+for\b.*?\bby\s+(.+)/i);
+      if (actionsMatch) {
+        const name = actionsMatch[1].split('·')[0].split('•')[0].trim();
+        if (name.length >= 2) return name;
+      }
+    }
+
+    // 1c. Possessive pattern: "[Name]'s Reel" or "[Name]'s Video"
     for (const el of allAria) {
       const label = el.getAttribute('aria-label') || '';
       const possessiveMatch = label.match(/^([A-Z][\w\s.'-]+?)'?s\s+(Reel|Video|Post)\b/i);
@@ -1416,6 +1427,21 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         const name = possessiveMatch[1].trim();
         if (name.length >= 2) return name;
       }
+    }
+
+    // 1d. SVG/Img aria-label that looks like a profile name (short, no spaces prefix, non-UI text)
+    // These often appear on profile picture SVGs with the clean creator name
+    const NOISE_LABELS = ['Like', 'React', 'Comment', 'Share', 'Send', 'More', 'Menu', 'Close',
+      'Video player', 'Profile picture', 'Follow', 'Following', 'Suggested', 'Sponsored',
+      'Log In', 'See who reacted', 'Leave a comment', 'Hide post'];
+    for (const el of allAria) {
+      const tag = el.tagName;
+      if (tag !== 'SVG' && tag !== 'IMG') continue;
+      const label = (el.getAttribute('aria-label') || '').trim();
+      if (!label || label.length < 2 || label.length > 60) continue;
+      if (NOISE_LABELS.some(nl => label.includes(nl))) continue;
+      // Must start with uppercase (a name, not a verb/action)
+      if (/^[A-Z]/.test(label)) return label;
     }
 
     // 2 & 3. Anchor Traversal & Attribute Stability (Groups/Pages/Users)
@@ -1429,8 +1455,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (!text || text.length < 2 || ['Follow', 'Following','Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
 
       // Check for Group, User, Page or Hovercard (Stable Attributes)
-      // Also match profile links with numeric IDs (/?id=XXXX) and direct profile paths
-      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com', '/?id='].some(p => href.includes(p))) {
+      // Also match: vanity profile URLs (facebook.com/Name), numeric IDs (/?id=XXXX), reel/profile paths
+      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com', '/?id='].some(p => href.includes(p)) ||
+          /^https?:\/\/(www\.)?facebook\.com\/[A-Za-z][A-Za-z0-9.]{2,}(?:\?|$)/.test(href)) {
         // Handle "Name · Posted in Group", "Name shared a video", or "Name • Instagram"
         let cleaned = text.split('·')[0].split('•')[0];
         cleaned = cleaned.split('Posted in')[0];
