@@ -120,7 +120,34 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   const METADATA_MAP = new Map();     // video_id -> combined_metadata_text
 
   const SESSION_WHITELISTED_IDS = new Set(); // Reels user manually unblocked
-  
+
+  // --- Timeline Reel Creator Cache (v1.1.9) ---
+  // When a reel is opened from the timeline, the URL initially has ?s=single_unit
+  // then reloads without it. We persist the creator name across that reload.
+  const TIMELINE_CREATOR_CACHE = loadObj('fr_ncf_timeline_cache', {});
+  const isTimelineOriginated = () => win.location.search.includes('s=single_unit');
+
+  const saveTimelineCreator = (reelId, creatorName) => {
+    if (!reelId || !isValidCreator(creatorName)) return;
+    TIMELINE_CREATOR_CACHE[reelId] = { name: creatorName, ts: Date.now() };
+    // Prune entries older than 5 minutes
+    const cutoff = Date.now() - 300000;
+    for (const id of Object.keys(TIMELINE_CREATOR_CACHE)) {
+      if (TIMELINE_CREATOR_CACHE[id].ts < cutoff) delete TIMELINE_CREATOR_CACHE[id];
+    }
+    GM_setValue('fr_ncf_timeline_cache', TIMELINE_CREATOR_CACHE);
+    log(`Timeline cache saved: ${reelId} -> ${creatorName}`);
+  };
+
+  const getTimelineCreator = (reelId) => {
+    const entry = TIMELINE_CREATOR_CACHE[reelId];
+    if (entry && (Date.now() - entry.ts) < 300000) {
+      log(`Timeline cache hit: ${reelId} -> ${entry.name}`);
+      return entry.name;
+    }
+    return null;
+  };
+
   // --- SESSION REEL REGISTRY (v0.6.0) ---
   // Volatile session list of the last 200 reels seen. 
   // Ensures blocked reels retain their identity on scroll-back.
@@ -1500,7 +1527,21 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       name = CREATOR_DATA_MAP.get(id);
       updateReelRegistry(id, name);
     }
-    
+
+    // PERSISTENCE: Fallback to timeline cache (creator persisted across ?s=single_unit reload)
+    if (!name && id) {
+      const cached = getTimelineCreator(id);
+      if (cached) {
+        name = cached;
+        updateReelRegistry(id, name);
+      }
+    }
+
+    // TIMELINE SAVE: If we're on a ?s=single_unit URL and have a valid name, persist it
+    if (name && id && isValidCreator(name) && isTimelineOriginated()) {
+      saveTimelineCreator(id, name);
+    }
+
     // v0.8.17: Recovery via alternate metadata (Source 3 "Following [Name]")
     if (!name && STATS.alternateCreator) name = STATS.alternateCreator;
 
@@ -2487,8 +2528,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
         let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown')
           ? registryEntry.name
-          : (CREATOR_DATA_MAP.get(effectiveId) || 'Searching...');
-      
+          : (CREATOR_DATA_MAP.get(effectiveId) || getTimelineCreator(effectiveId) || 'Searching...');
+
       // Only trust the DOM for the name if the physical card ID matches our effective identity
       if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId) {
           currentName = getReelAuthor(activeReel) || 'Searching...';
@@ -2546,6 +2587,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (reelId && currentCreator) {
       updateReelRegistry(reelId, currentCreator); 
       logReelState(reelId, currentCreator);
+      // Timeline persistence: save creator across ?s=single_unit reload
+      if (isValidCreator(currentCreator) && isTimelineOriginated()) {
+        saveTimelineCreator(reelId, currentCreator);
+      }
       setUIDirty('main');
       updateUI(); // Trigger redraw now that identity is confirmed
     }
