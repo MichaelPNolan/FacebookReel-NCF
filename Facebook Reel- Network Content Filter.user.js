@@ -1457,21 +1457,39 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (name) return name;
     }
 
-    // 3. Anchor Traversal — text content from profile links
+    // 3. Anchor Traversal — two passes: user/person links first, then group links
+    const NOISE_TEXT = ['Follow', 'Following', 'Suggested', 'Sponsored', 'Profile picture', 'Log In'];
+    const cleanLinkText = (text) => {
+      let c = text.split('·')[0].split('•')[0];
+      c = c.split('Posted in')[0].split('shared a')[0].trim();
+      return c;
+    };
+
     const links = Array.from(node.querySelectorAll('a'));
+
+    // Pass 1: User/person links (hovercard, /user/, /profile.php, vanity URLs, /?id=)
     for (const link of links) {
       const text = (link.innerText || link.textContent || '').trim();
       const href = link.getAttribute('href') || '';
       const hasHovercard = link.hasAttribute('data-hovercard');
+      if (!text || text.length < 2 || NOISE_TEXT.some(s => text.includes(s))) continue;
 
-      if (!text || text.length < 2 || ['Follow', 'Following','Suggested', 'Sponsored', 'Profile picture', 'Log In'].some(s => text.includes(s))) continue;
-
-      if (hasHovercard || ['/groups/', '/user/', '/pages/', '/profile.php', '/reels/', 'instagram.com', '/?id='].some(p => href.includes(p)) ||
+      // User-specific patterns: hovercard, /user/, /profile.php, numeric /?id=, vanity URLs
+      if (hasHovercard || href.includes('/user/') || href.includes('/profile.php') || href.includes('/?id=') ||
           /^https?:\/\/(www\.)?facebook\.com\/[A-Za-z][A-Za-z0-9.]{2,}(?:\?|$)/.test(href)) {
-        let cleaned = text.split('·')[0].split('•')[0];
-        cleaned = cleaned.split('Posted in')[0];
-        cleaned = cleaned.split('shared a')[0];
-        cleaned = cleaned.trim();
+        const cleaned = cleanLinkText(text);
+        if (cleaned) return cleaned;
+      }
+    }
+
+    // Pass 2: Group links (/groups/) — only if no user link was found
+    for (const link of links) {
+      const text = (link.innerText || link.textContent || '').trim();
+      const href = link.getAttribute('href') || '';
+      if (!text || text.length < 2 || NOISE_TEXT.some(s => text.includes(s))) continue;
+
+      if (href.includes('/groups/') || href.includes('/pages/') || href.includes('/reels/') || href.includes('instagram.com')) {
+        const cleaned = cleanLinkText(text);
         if (cleaned) return cleaned;
       }
     }
