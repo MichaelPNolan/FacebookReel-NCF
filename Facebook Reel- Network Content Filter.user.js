@@ -1485,44 +1485,49 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const activeReel = getActiveReel();
     if (!activeReel) return null;
     
-    // v0.6.1: Aggressive identity recovery. Use the observer's current ID if DOM-scraping fails.
-    // This ensures CURR identity persists even after a reel is blocked and media is removed.
     const id = getReelId(activeReel) || STATS.currentReelId;
     
-    // Prefer preserved attributes set by the placeholder/registry when DOM is stripped
+    // Priority 1: Preserved attributes from placeholder/registry
     let name = activeReel.getAttribute && activeReel.getAttribute('data-ncf-creator');
-    if (!name) name = getReelAuthor(activeReel);
 
-    // PERSISTENCE: Save discovered name to registry
-    if (name && id) {
-      updateReelRegistry(id, name);
-    } 
-    
-    // PERSISTENCE: Recover from registry if DOM is stripped (blocked state)
-    if (!name && id && SESSION_REEL_REGISTRY.has(id)) {
-      name = SESSION_REEL_REGISTRY.get(id).name;
-    }
-
-    // PERSISTENCE: Fallback to network map
+    // Priority 2: Network-intercepted GraphQL data (authoritative — from actual API response)
     if (!name && id && CREATOR_DATA_MAP.has(id)) {
-      name = CREATOR_DATA_MAP.get(id);
-      updateReelRegistry(id, name);
+      const mapName = CREATOR_DATA_MAP.get(id);
+      if (isValidCreator(mapName)) {
+        name = mapName;
+        updateReelRegistry(id, name);
+      }
     }
 
-    // PERSISTENCE: Fallback to timeline cache (consumed on use, only after reload)
+    // Priority 3: DOM scraping (fallback — can pick up wrong elements on timeline/group posts)
+    if (!name) {
+      name = getReelAuthor(activeReel);
+    }
+
+    // Priority 4: Session registry
+    if (!name && id && SESSION_REEL_REGISTRY.has(id)) {
+      const regName = SESSION_REEL_REGISTRY.get(id).name;
+      if (isValidCreator(regName)) name = regName;
+    }
+
+    // Priority 5: Timeline cache (consumed once, only after reload)
     if (!name && id && !isTimelineOriginated()) {
       const cached = consumeTimelineCreator(id);
       if (cached) {
         name = cached;
         updateReelRegistry(id, name);
-        addToLog(name, 'Timeline (cached s=single_unit)', 'dom');
       }
     }
 
-    // TIMELINE SAVE: If we're on a ?s=single_unit URL and have a valid name, persist it
+    // Save discovered name to registry
+    if (name && id && isValidCreator(name)) {
+      updateReelRegistry(id, name);
+    }
+
+    // Timeline save: persist across ?s=single_unit reload
     if (name && id && isValidCreator(name) && isTimelineOriginated()) {
       saveTimelineCreator(id, name);
-      addToLog(name, 'Detected s=single_unit', 'dom');
+      log(`Timeline: saved creator "${name}" for ${id}`);
     }
 
     // v0.8.17: Recovery via alternate metadata (Source 3 "Following [Name]")
@@ -2510,10 +2515,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // v0.8.4: Robust Identity Resolution to prevent misattribution during fast transitions
         const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
         const timelineCached = !isTimelineOriginated() ? consumeTimelineCreator(effectiveId) : null;
-        if (timelineCached) addToLog(timelineCached, 'Timeline (cached s=single_unit)', 'dom');
-        let currentName = (registryEntry?.name && registryEntry.name !== 'Unknown')
-          ? registryEntry.name
-          : (CREATOR_DATA_MAP.get(effectiveId) || timelineCached || 'Searching...');
+        if (timelineCached) log(`Timeline cache consumed: ${effectiveId} -> ${timelineCached}`);
+        // Priority: registry (if valid) > network map > timeline cache > searching
+        const registryName = (registryEntry?.name && isValidCreator(registryEntry.name)) ? registryEntry.name : null;
+        let currentName = registryName
+          || (isValidCreator(CREATOR_DATA_MAP.get(effectiveId)) ? CREATOR_DATA_MAP.get(effectiveId) : null)
+          || timelineCached
+          || 'Searching...';
 
       // Only trust the DOM for the name if the physical card ID matches our effective identity
       if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId) {
