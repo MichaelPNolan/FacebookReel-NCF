@@ -537,6 +537,9 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   let cachedCreator = null;
   let lastCachedId = null;
   const getCachedCreator = () => {
+    // Don't attempt detection while URL has ?s=single_unit — DOM has stale timeline content
+    if (isTimelineOriginated()) return null;
+
     const currentId = STATS.currentReelId;
 
     // Invalidate if ID changed or is null
@@ -2707,19 +2710,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     const currentCreator = STATS.isSkipping ? null : getCachedCreator();
-
-    // Stale name check: if CURR matches LAST for different reel IDs, rescan
-    if (currentCreator && STATS.previousReelId && STATS.previousReelId !== STATS.currentReelId) {
-      const prevName = SESSION_REEL_REGISTRY.get(STATS.previousReelId)?.name;
-      if (prevName && currentCreator === prevName) {
-        log(`Stale name detected in heartbeat: "${currentCreator}" matches previous reel ${STATS.previousReelId} — rescan`);
-        cachedCreator = null;
-        lastCachedId = null;
-        SESSION_REEL_REGISTRY.delete(STATS.currentReelId);
-        CREATOR_DATA_MAP.delete(STATS.currentReelId);
-        return; // Skip this heartbeat, next cycle will rescan
-      }
-    }
     
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
