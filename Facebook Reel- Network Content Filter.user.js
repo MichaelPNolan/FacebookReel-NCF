@@ -1451,19 +1451,18 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const isReelContainerReady = (container) => {
     if (!container) return false;
 
-    // Minimal check: container must have media (video/audio) — this is the baseline
-    // for any reel page. The retry loop handles the rest if creator isn't found yet.
+    // Must have media (video/audio) — baseline for any reel
     const hasMedia = container.querySelector('video, audio');
     if (!hasMedia) return false;
 
-    // Strong signal: reel-specific elements present (normal reel page)
+    // Strong signal: reel-specific elements that only appear on actual reel pages
     const hasReelAria = container.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"], [aria-label^="Reel from"]');
     const hasOwnerLink = container.querySelector('[aria-label="See Owner Profile"]');
     if (hasReelAria || hasOwnerLink) return true;
 
-    // Weak signal: has video player container (may be timeline transition in progress)
-    const hasVideoPlayer = container.querySelector('[aria-label="Video player"]');
-    if (hasVideoPlayer) return true;
+    // On /reel/ URL + has video player: reel page is loading, container is transitioning
+    // This is safe because on a /reel/ URL the container IS the reel, not a timeline post
+    if (win.location.pathname.includes('/reel/') && container.querySelector('[aria-label="Video player"]')) return true;
 
     return false;
   };
@@ -2617,17 +2616,25 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         const registryEntry = SESSION_REEL_REGISTRY.get(effectiveId);
         const timelineCached = !isTimelineOriginated() ? consumeTimelineCreator(effectiveId) : null;
         if (timelineCached) log(`Timeline cache consumed: ${effectiveId} -> ${timelineCached}`);
+        const networkName = isValidCreator(CREATOR_DATA_MAP.get(effectiveId)) ? CREATOR_DATA_MAP.get(effectiveId) : null;
         // Priority: registry (if valid) > network map > timeline cache > searching
         const registryName = (registryEntry?.name && isValidCreator(registryEntry.name)) ? registryEntry.name : null;
         let currentName = registryName
-          || (isValidCreator(CREATOR_DATA_MAP.get(effectiveId)) ? CREATOR_DATA_MAP.get(effectiveId) : null)
+          || networkName
           || timelineCached
           || 'Searching...';
+
+      // Log source of name resolution for debugging
+      if (currentName !== 'Searching...') {
+        const source = registryName ? 'registry' : networkName ? 'network' : timelineCached ? 'timeline-cache' : 'dom';
+        log(`Identity resolved [${source}]: ${effectiveId} -> ${currentName}`);
+      }
 
       // Only trust the DOM for the name if the physical card ID matches our effective identity
       // AND the container has actual reel content (not stale timeline DOM)
       if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId && isReelContainerReady(activeReel)) {
           currentName = getReelAuthor(activeReel) || 'Searching...';
+          if (currentName !== 'Searching...') log(`Identity resolved [dom]: ${effectiveId} -> ${currentName}`);
       }
 
       updateReelRegistry(effectiveId, currentName);
