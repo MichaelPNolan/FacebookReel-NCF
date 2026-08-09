@@ -1672,8 +1672,9 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    */
   const renderMainHUD = () => {
     // v0.8.4 Fix: Prioritize Registry for CURR display to avoid blindness on blocked reels
+    // v1.2.1: Skip registry during ?s=single_unit — it has stale timeline data
     const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
-    const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
+    const currentCreator = STATS.isSkipping ? null : (isTimelineOriginated() ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator()));
 
     let ui = document.getElementById('fr-ncf-overlay');
 
