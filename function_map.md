@@ -11,6 +11,7 @@
 | `getReelId` | Extracts a unique ID from a specific DOM node using multiple attribute fallbacks. |
 | `processDataNode` | Recursively parses GraphQL nodes to identify and nullify blocked content before it reaches the UI. |
 | `filterRawResponse` | Deconstructs raw GraphQL response strings to apply filtering logic to the payload. |
+| `extractReelInfo` | Extracts creator name and metadata from a GraphQL node. Supports `ShortFormVideoContext`, `FBShortsReel`, `Reel`, and `Video` (timeline-originated) typenames. Populates `CREATOR_DATA_MAP` and `METADATA_MAP`. |
 
 ## GENERAL FUNCTIONS
 | Function | Description |
@@ -43,6 +44,7 @@
 | `addToLog` | Appends a blocking event to the activity log and updates effectiveness metrics. |
 | `getActiveMedia` | Identifies the video or audio element currently centered in the user's viewport. |
 | `getActiveReel` | Locates the reel container element currently centered in the user's viewport. |
+| `isReelContainerReady` | Checks whether a reel container has actual reel-page content (video/audio + reel-specific elements). Prevents stale timeline DOM from being scraped during timeline→reel transitions. |
 | `getReelAuthor` | Scrapes the creator's name from a reel container via ARIA labels and links. |
 | `updateUI` | The main rendering engine for the HUD, including context menus, genre management, and mobile console HUD logic. |
 | `interceptFetch` | Hooks the Fetch API to intercept and filter GraphQL-based reel content. |
@@ -50,3 +52,5 @@
 | `attachObservers` | Sets up MutationObservers on the main feed to detect structural and attribute changes. |
 | `generatePatternReport` | Generates a detailed text pattern discovery and frequency analysis report for metadata research. |
 | `performCheck` | The requestAnimationFrame loop driver that keeps script logic synchronized with the browser. |
+| `collectDebugSnapshot` | Captures a diagnostic snapshot of the current reel state (DOM, registry, maps) when creator detection fails. |
+| `downloadDebugDump` | Packages collected debug snapshots into a downloadable text file for offline analysis. |
