@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.10
+// @version     1.2.1
 // @license     MIT
 // @author      Michael Nolan
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -121,7 +121,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
   const SESSION_WHITELISTED_IDS = new Set(); // Reels user manually unblocked
 
-  // --- Timeline Reel Creator Cache (v1.1.9, fixed v1.1.10) ---
+  // --- Timeline Reel Creator Cache (v1.1.9, fixed v1.2.1) ---
   // When a reel is opened from the timeline, the URL initially has ?s=single_unit
   // then reloads without it. We persist the creator name across that reload.
   const TIMELINE_CREATOR_CACHE = loadObj('fr_ncf_timeline_cache', {});
@@ -2558,7 +2558,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const header = [
       `Facebook Reel NCF - Debug Dump`,
       `Generated: ${now.toISOString()}`,
-      `Script Version: 1.1.10`,
+      `Script Version: 1.2.1`,
       `Snapshots collected: ${DEBUG_DUMP_LINES.length}`,
       `URL at dump time: ${win.location.href}`,
       `${'='.repeat(60)}`

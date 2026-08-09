@@ -1,13 +1,13 @@
 # Project: Facebook Reel - Network Content Filter
 ## Project Status (as of April 8, 2026)
 
-### Current Version: v1.1.10 (Timeline Reel Detection Fix)
+### Current Version: v1.2.1 (Timeline Reel Detection Fix)
 - Fixed creator detection for timeline-originated reels
 - Network interception now captures Video typename from GraphQL responses
 - DOM readiness gate prevents stale timeline data from being scraped
 - HUD shows "Not Found" after retry exhaustion instead of stuck "Searching..."
 
-### Version 1.1.10 (Timeline Reel Detection Fix):
+### Version 1.2.1 (Timeline Reel Detection Fix):
 - **Network Interception Fix**: Added `"Video"` to `VALID_REEL_TYPES` in `extractReelInfo()` with an `owner.name` guard. Timeline-originated reels have creator data under `attachments[0].media` where `__typename` is `"Video"` — previously rejected, now captured into `CREATOR_DATA_MAP`.
 - **DOM Readiness Gate**: Added `isReelContainerReady()` to verify the active reel container has actual reel-page content (video/audio + "Video player" aria-label) before scraping. Prevents stale timeline elements (dates, post metadata) from being returned as creator names during timeline→reel transitions.
 - **Gated DOM Scraping**: Applied readiness check to all 3 `getReelAuthor` call sites: identity transition in `checkAndEnforceSkip`, `getCurrentCreatorFromDOM` Priority 3 fallback, and `updateReelRegistry` DOM fallback.
