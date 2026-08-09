@@ -2641,6 +2641,16 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           if (currentName !== 'Searching...') log(`Identity resolved [dom]: ${effectiveId} -> ${currentName}`);
       }
 
+      // Stale name detection: if CURR matches LAST for a different reel ID, it's likely wrong
+      const departingName = departingId ? SESSION_REEL_REGISTRY.get(departingId)?.name : null;
+      if (currentName !== 'Searching...' && departingName && currentName === departingName && effectiveId !== departingId) {
+        log(`Stale name detected: "${currentName}" matches previous reel — forcing rescan`);
+        currentName = 'Searching...';
+        // Clear sources that returned the stale name
+        if (registryName) SESSION_REEL_REGISTRY.delete(effectiveId);
+        if (networkName) CREATOR_DATA_MAP.delete(effectiveId);
+      }
+
       updateReelRegistry(effectiveId, currentName);
 
       // 2. LOGGING: Sequence-Based Direction Detection
