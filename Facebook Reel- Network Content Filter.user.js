@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.1.9
+// @version     1.1.10
 // @license     MIT
 // @author      Michael Nolan
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -121,7 +121,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
   const SESSION_WHITELISTED_IDS = new Set(); // Reels user manually unblocked
 
-  // --- Timeline Reel Creator Cache (v1.1.9) ---
+  // --- Timeline Reel Creator Cache (v1.1.9, fixed v1.1.10) ---
   // When a reel is opened from the timeline, the URL initially has ?s=single_unit
   // then reloads without it. We persist the creator name across that reload.
   const TIMELINE_CREATOR_CACHE = loadObj('fr_ncf_timeline_cache', {});
@@ -176,7 +176,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
     if (!resolved || resolved === 'Unknown') {
       const active = getActiveReel();
-      if (active) {
+      if (active && isReelContainerReady(active)) {
         resolved = getReelAuthor(active);
         L('reg_dom', id, resolved);
       }
@@ -1443,6 +1443,32 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   };
 
   /**
+   * Checks whether the active reel container has actual reel-page content
+   * (not stale timeline elements). Prevents premature scraping during
+   * timeline→reel transitions where the URL has changed but the DOM
+   * hasn't re-rendered yet.
+   */
+  const isReelContainerReady = (container) => {
+    if (!container) return false;
+
+    // Minimal check: container must have media (video/audio) — this is the baseline
+    // for any reel page. The retry loop handles the rest if creator isn't found yet.
+    const hasMedia = container.querySelector('video, audio');
+    if (!hasMedia) return false;
+
+    // Strong signal: reel-specific elements present (normal reel page)
+    const hasReelAria = container.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"], [aria-label^="Reel from"]');
+    const hasOwnerLink = container.querySelector('[aria-label="See Owner Profile"]');
+    if (hasReelAria || hasOwnerLink) return true;
+
+    // Weak signal: has video player container (may be timeline transition in progress)
+    const hasVideoPlayer = container.querySelector('[aria-label="Video player"]');
+    if (hasVideoPlayer) return true;
+
+    return false;
+  };
+
+  /**
    * Robustly extracts the author's name from a Reel container.
    */
   const getReelAuthor = (node) => {
@@ -1554,7 +1580,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     // Priority 3: DOM scraping (fallback — can pick up wrong elements on timeline/group posts)
-    if (!name) {
+    // Only scrape if container has reel-specific content (prevents stale timeline data)
+    if (!name && isReelContainerReady(activeReel)) {
       name = getReelAuthor(activeReel);
     }
 
@@ -1884,7 +1911,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
                         (STATS.isVerified ? ' <span style="color:#2196F3; font-weight:bold;">[Verified]</span>' : '') + 
                         (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
 
-    let displayCreator = currentCreator || (STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>' : '<span style="color:gray">Not Detected</span>');
+    let displayCreator = currentCreator
+      || (STATS.authorRetryCount >= 30 ? '<span style="color:#f66">Not Found</span>'
+      : STATS.authorRetryCount > 0 ? '<span style="color:orange">Searching...</span>'
+      : '<span style="color:gray">Not Detected</span>');
     if (STATS.isVerified) displayCreator += ` <span style="color:#2196F3; font-weight:bold;">✓</span>`;
     if (STATS.isFollowing) displayCreator += ` <span style="color:#0f4; font-weight:bold;">~</span>`;
 
@@ -2215,9 +2245,13 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (NOISE_TYPES.includes(obj.__typename)) return { isReel: false };
 
     // Strict Typename Verification
-    const VALID_REEL_TYPES = ['ShortFormVideoContext', 'FBShortsReel', 'Reel'];
+    // "Video" included for timeline-originated reels where data is under attachments[0].media
+    const VALID_REEL_TYPES = ['ShortFormVideoContext', 'FBShortsReel', 'Reel', 'Video'];
     const isReel = VALID_REEL_TYPES.includes(obj.__typename);
     if (!isReel) return { isReel: false };
+
+    // For "Video" typename, require owner.name to avoid matching random video objects
+    if (obj.__typename === 'Video' && !obj.owner?.name) return { isReel: false };
 
     const videoId = obj.video_id || obj.id || null;
     const creatorName = (
@@ -2524,7 +2558,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const header = [
       `Facebook Reel NCF - Debug Dump`,
       `Generated: ${now.toISOString()}`,
-      `Script Version: 1.1.9`,
+      `Script Version: 1.1.10`,
       `Snapshots collected: ${DEBUG_DUMP_LINES.length}`,
       `URL at dump time: ${win.location.href}`,
       `${'='.repeat(60)}`
@@ -2591,7 +2625,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
           || 'Searching...';
 
       // Only trust the DOM for the name if the physical card ID matches our effective identity
-      if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId) {
+      // AND the container has actual reel content (not stale timeline DOM)
+      if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId && isReelContainerReady(activeReel)) {
           currentName = getReelAuthor(activeReel) || 'Searching...';
       }
 
