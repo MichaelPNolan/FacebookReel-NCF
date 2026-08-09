@@ -4,7 +4,7 @@
 A userscript designed to help users take control of their Facebook Reels experience by filtering content at the network level. The script intercepts GraphQL responses before they render, allowing for proactive content filtering rather than reactive hiding.
 
 ## Current Version
-**v1.1.4** (Updated April 7, 2026)
+**v1.1.10** (Updated August 9, 2026)
 
 ## Key Features
 
@@ -12,22 +12,25 @@ A userscript designed to help users take control of their Facebook Reels experie
 - Intercepts Facebook GraphQL requests for Reels content
 - Filters based on creator, metadata patterns, and genre classifications
 - Operates at `document-start` for maximum efficiency
+- Captures creator data from GraphQL `attachments[0].media.owner.name` for timeline-originated reels
 
 ### Smart Content Detection
 - **Creator Filtering**: Block or allow specific creators
 - **Metadata Analysis**: Detect and filter based on automated caption patterns (e.g., "May be", "Image may contain")
 - **Genre Classification**: Automatic categorization of Reels for topic-based filtering
+- **Timeline Reel Support**: Detects creators when opening reels from timeline posts, with DOM readiness checks to prevent stale data
 
 ### User Experience Enhancements
 - **Session Persistence**: Remembers user choices across page reloads
 - **Scroll-Back Detection**: Prevents auto-advance when users manually scroll up to review content
 - **Visual Feedback**: Clear indicators for blocked content with undo options
-- **HUD Display**: Real-time statistics and current reel information
+- **HUD Display**: Real-time statistics and current reel information, including "Searching..." and "Not Found" states
 
 ### Advanced Functionality
 - **Genre Management**: Customizable genre categories with sorting and display options
 - **Analytics Tracking**: Optional tracking of blocking patterns (disabled by default)
 - **Debug Mode**: Tools for discovering new metadata patterns
+- **Debug Dump System**: Downloadable diagnostic snapshots when creator detection fails
 - **Performance Optimizations**: Debounced UI updates, creator caching, and efficient data structures
 
 ## Installation
@@ -60,11 +63,12 @@ This project is maintained with the following principles:
 - Transparent filtering logic
 - Minimal performance impact
 - Respect for user attention and time
+- Iterative testing: normal reel navigation and timeline-originated reels
 
 ## License
 MIT License - see the script header for details
 
 ## Acknowledgments
-- Created by Michael Nolan with assistance from Gemini and Claude AI assistants
+- Created by Michael Nolan with assistance from Gemini, Claude, and MiMo AI assistants
 - Inspired by the need to combat doomscrolling and algorithmic manipulation
  Mission Statement: This script is to help people fight against doomscrolling misinformation, distraction,    inappropriate content or whatever variation is what the user deems helpful to take back their time.    AI can help fight algorithms forced on users when leveraged to generate good software. 
