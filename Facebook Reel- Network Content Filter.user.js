@@ -1451,6 +1451,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const isReelContainerReady = (container) => {
     if (!container) return false;
 
+    // If URL still has ?s=single_unit, Facebook is transitioning from timeline to reel.
+    // The DOM has stale timeline content — wait for the clean /reel/ID URL.
+    if (isTimelineOriginated()) return false;
+
     // Must have media (video/audio) — baseline for any reel
     const hasMedia = container.querySelector('video, audio');
     if (!hasMedia) return false;
