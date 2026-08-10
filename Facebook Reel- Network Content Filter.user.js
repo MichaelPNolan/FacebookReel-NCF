@@ -1455,16 +1455,11 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const hasMedia = container.querySelector('video, audio');
     if (!hasMedia) return false;
 
-    // Strong signal: reel-specific elements that only appear on actual reel pages
+    // Require reel-specific elements that only appear on actual reel pages
+    // "Video player" alone is NOT enough — timeline containers also have it
     const hasReelAria = container.querySelector('[aria-label^="Reel by"], [aria-label*="Video by"], [aria-label^="Reel from"]');
     const hasOwnerLink = container.querySelector('[aria-label="See Owner Profile"]');
-    if (hasReelAria || hasOwnerLink) return true;
-
-    // On /reel/ URL + has video player: reel page is loading, container is transitioning
-    // This is safe because on a /reel/ URL the container IS the reel, not a timeline post
-    if (win.location.pathname.includes('/reel/') && container.querySelector('[aria-label="Video player"]')) return true;
-
-    return false;
+    return !!(hasReelAria || hasOwnerLink);
   };
 
   /**
@@ -2617,10 +2612,14 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         const timelineCached = !isTimelineOriginated() ? consumeTimelineCreator(effectiveId) : null;
         if (timelineCached) log(`Timeline cache consumed: ${effectiveId} -> ${timelineCached}`);
         const networkName = isValidCreator(CREATOR_DATA_MAP.get(effectiveId)) ? CREATOR_DATA_MAP.get(effectiveId) : null;
-        // Priority: registry (if valid) > network map > timeline cache > searching
-        const registryName = (registryEntry?.name && isValidCreator(registryEntry.name)) ? registryEntry.name : null;
-        let currentName = registryName
-          || networkName
+
+        // Only trust registry if container is ready (prevents stale timeline data)
+        const containerReady = isReelContainerReady(activeReel);
+        const registryName = (containerReady && registryEntry?.name && isValidCreator(registryEntry.name)) ? registryEntry.name : null;
+
+        // Priority: network (always authoritative) > registry (if container ready) > timeline cache > searching
+        let currentName = networkName
+          || registryName
           || timelineCached
           || 'Searching...';
 
