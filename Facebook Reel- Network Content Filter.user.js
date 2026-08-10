@@ -2612,14 +2612,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         const timelineCached = !isTimelineOriginated() ? consumeTimelineCreator(effectiveId) : null;
         if (timelineCached) log(`Timeline cache consumed: ${effectiveId} -> ${timelineCached}`);
         const networkName = isValidCreator(CREATOR_DATA_MAP.get(effectiveId)) ? CREATOR_DATA_MAP.get(effectiveId) : null;
-
-        // Only trust registry if container is ready (prevents stale timeline data)
-        const containerReady = isReelContainerReady(activeReel);
-        const registryName = (containerReady && registryEntry?.name && isValidCreator(registryEntry.name)) ? registryEntry.name : null;
-
-        // Priority: network (always authoritative) > registry (if container ready) > timeline cache > searching
-        let currentName = networkName
-          || registryName
+        // Priority: registry (if valid) > network map > timeline cache > searching
+        const registryName = (registryEntry?.name && isValidCreator(registryEntry.name)) ? registryEntry.name : null;
+        let currentName = registryName
+          || networkName
           || timelineCached
           || 'Searching...';
 
@@ -2692,6 +2688,18 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     const currentCreator = STATS.isSkipping ? null : getCachedCreator();
+
+    // Stale detection: CURR === LAST for different reel IDs = wrong creator, reload page
+    if (currentCreator && reelId && STATS.previousReelId && reelId !== STATS.previousReelId) {
+      const prevName = SESSION_REEL_REGISTRY.get(STATS.previousReelId)?.name;
+      if (prevName && currentCreator === prevName && !STATS._lastReloadReelId?.has(reelId)) {
+        log(`STALE: "${currentCreator}" matches previous reel — reloading page`);
+        if (!STATS._lastReloadReelId) STATS._lastReloadReelId = new Set();
+        STATS._lastReloadReelId.add(reelId);
+        win.location.reload();
+        return;
+      }
+    }
     
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
