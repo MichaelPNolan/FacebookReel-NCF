@@ -533,24 +533,9 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     };
   })();
 
-  // --- Performance Optimization: Creator Cache (v0.6.0: ID-Aware) ---
-  let cachedCreator = null;
-  let lastCachedId = null;
+  // --- Creator Detection: No caching, detect fresh each time ---
   const getCachedCreator = () => {
-    const currentId = STATS.currentReelId;
-
-    // Invalidate if ID changed or is null
-    if (!currentId || lastCachedId !== currentId) {
-      cachedCreator = null;
-    }
-
-    if (!cachedCreator) {
-      cachedCreator = getCurrentCreatorFromDOM();
-      lastCachedId = currentId;
-    }
-    // Note: Do NOT update STATS.activeCreatorName here to avoid conflicts with transition logic
-    // STATS.activeCreatorName is only updated during proper reel transitions in checkAndEnforceSkip()
-    return cachedCreator;
+    return getCurrentCreatorFromDOM();
   };
 
   log('Script Loading...');
@@ -1914,7 +1899,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
     const prevEntry = STATS.previousReelId ? SESSION_REEL_REGISTRY.get(STATS.previousReelId) : null;
     const lastDisplay = (prevEntry && prevEntry.name && !['none', 'Searching...', 'Unknown'].includes(prevEntry.name)) 
-                        ? prevEntry.name : (STATS.lastBlockedCreator || 'None');
+                        ? prevEntry.name : 'None';
 
     const genreKeys = Object.keys(GENRE_DATA);
     if (SETTINGS.genreSortMode === 1) genreKeys.sort((a, b) => a.localeCompare(b));
@@ -2688,18 +2673,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     const currentCreator = STATS.isSkipping ? null : getCachedCreator();
-
-    // Stale detection: CURR === LAST for different reel IDs = wrong creator, reload page
-    if (currentCreator && reelId && STATS.previousReelId && reelId !== STATS.previousReelId) {
-      const prevName = SESSION_REEL_REGISTRY.get(STATS.previousReelId)?.name;
-      if (prevName && currentCreator === prevName && !STATS._lastReloadReelId?.has(reelId)) {
-        log(`STALE: "${currentCreator}" matches previous reel — reloading page`);
-        if (!STATS._lastReloadReelId) STATS._lastReloadReelId = new Set();
-        STATS._lastReloadReelId.add(reelId);
-        win.location.reload();
-        return;
-      }
-    }
     
     // Record current creator in registry for persistent identity
     if (reelId && currentCreator) {
