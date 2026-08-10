@@ -1,18 +1,20 @@
 # Project: Facebook Reel - Network Content Filter
 ## Project Status (as of April 8, 2026)
 
-### Current Version: v1.2.1 (Timeline Reel Detection Fix)
+### Current Version: v1.2.2 (Simplified Detection Pipeline)
 - Fixed creator detection for timeline-originated reels
 - Network interception now captures Video typename from GraphQL responses
 - DOM readiness gate prevents stale timeline data from being scraped
 - HUD shows "Not Found" after retry exhaustion instead of stuck "Searching..."
 
-### Version 1.2.1 (Timeline Reel Detection Fix):
-- **Network Interception Fix**: Added `"Video"` to `VALID_REEL_TYPES` in `extractReelInfo()` with an `owner.name` guard. Timeline-originated reels have creator data under `attachments[0].media` where `__typename` is `"Video"` — previously rejected, now captured into `CREATOR_DATA_MAP`.
-- **DOM Readiness Gate**: Added `isReelContainerReady()` to verify the active reel container has actual reel-page content (video/audio + "Video player" aria-label) before scraping. Prevents stale timeline elements (dates, post metadata) from being returned as creator names during timeline→reel transitions.
-- **Gated DOM Scraping**: Applied readiness check to all 3 `getReelAuthor` call sites: identity transition in `checkAndEnforceSkip`, `getCurrentCreatorFromDOM` Priority 3 fallback, and `updateReelRegistry` DOM fallback.
-- **HUD Exhaustion**: "Searching..." now transitions to red "Not Found" after 30 retries, indicating the script has exhausted detection methods.
-- **Tested**: Normal reel page navigation and timeline→reel transitions both working correctly.
+### Version 1.2.2 (Simplified Detection Pipeline):
+- **Removed Creator Cache**: `getCachedCreator` now calls `getCurrentCreatorFromDOM` directly — no stale cached names
+- **LAST Field Fix**: Only shows previous reel from current session (removed persistent `lastBlockedCreator` fallback)
+- **Readiness Gate**: Strict check requiring "Reel by"/"See Owner Profile" — timeline containers with only "Video player" are rejected
+- **Network Data Priority**: `CREATOR_DATA_MAP` from GraphQL interception is always trusted over DOM scraping
+- **Video Typename Support**: `extractReelInfo` accepts `__typename: "Video"` for timeline-originated reels
+- **Identity Logging**: Console shows name source (registry/network/timeline-cache/dom) for debugging
+- **Known Issues**: CURR===LAST bug persists for some timeline→reel transitions; to be addressed in next version
 
 ### Version 1.1.4 (Metadata Source Optimization):
 - **Source Renumbering**: Renumbered active metadata sources to a sequential 1-5 list.

@@ -2,7 +2,7 @@
 // @name        Facebook Reel: Network Content Filter
 // @namespace   UserScript
 // @match       https://www.facebook.com/*
-// @version     1.2.1
+// @version     1.2.2
 // @license     MIT
 // @author      Michael Nolan
 // @description Filter Facebook Reels at the network level by intercepting GraphQL responses before they render.
@@ -2538,7 +2538,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const header = [
       `Facebook Reel NCF - Debug Dump`,
       `Generated: ${now.toISOString()}`,
-      `Script Version: 1.2.1`,
+      `Script Version: 1.2.2`,
       `Snapshots collected: ${DEBUG_DUMP_LINES.length}`,
       `URL at dump time: ${win.location.href}`,
       `${'='.repeat(60)}`
