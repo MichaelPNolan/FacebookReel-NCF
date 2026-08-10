@@ -276,7 +276,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
 
   // --- Refactored State Management ---
   const BANNED_VIDEO_IDS = new Set();
-  let lastSkippedId = null;
   const SESSION_HANDLED_IDS = new Set();
   const RECENT_SKIP_IDS = []; // Track last ~10 skipped reels to prevent skip-loop
   const MAX_RECENT_SKIPS = 10;
@@ -338,7 +337,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
           ScrollStateManager.setState(1);
           clearTimeout(scrollBackTimeout);
           STATS.isSkipping = false;
-          STATS.skipAttemptCount = 0; 
           log('Scroll-back detected: Scroll up in progress');
         } else if (scrollDelta > 0) {
           isScrollingUp = false;
@@ -421,18 +419,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   const saveSettings = () => {
     clearTimeout(settingsTimeout);
     settingsTimeout = setTimeout(() => saveObj('fr_ncf_settings', SETTINGS), 2000);
-  };
-
-  // --- Performance Optimization: Debounced updateUI ---
-  let updateUITimeout;
-  let pendingUIUpdate = false;
-  const debouncedUpdateUI = () => {
-    pendingUIUpdate = true;
-    clearTimeout(updateUITimeout);
-    updateUITimeout = setTimeout(() => {
-      pendingUIUpdate = false;
-      updateUI();
-    }, 50); // Reduced from 100ms to 50ms for more responsive updates
   };
 
   // --- Genre Assignment Flash Effect ---
@@ -524,17 +510,10 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
         return safe;
       },
       
-      /**
-       * Get current scroll state for debugging.
-       */
-      getState() {
-        return Object.entries(STATE_ENUM).find(([, val]) => val === currentState)?.[0] || 'UNKNOWN';
-      }
     };
   })();
 
   // --- Creator Detection: No caching, detect fresh each time ---
-  let cachedCreator = null; // Kept for compatibility with existing references
   const getCachedCreator = () => {
     return getCurrentCreatorFromDOM();
   };
@@ -595,11 +574,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
       if (activeReel && activeReel.nextElementSibling) {
         console.log('[FR-NCF] Navigation: scrollIntoView triggered on next reel sibling');
         activeReel.nextElementSibling.scrollIntoView({ behavior: 'auto', block: 'start' });
-      } else if (STATS.skipAttemptCount > 0) {
-        // Ultimate fallback if no sibling is found 
-        scrollContainer.scrollBy({ top: win.innerHeight || 900, behavior: 'instant' });
-        log('Navigation: Brute force scroll fallback');
-      } 
+      }
     }
     console.log('[FR-NCF] Navigation triggered: Keystroke & Snap-Friendly Scroll');
   };
@@ -1068,7 +1043,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
             log(`Observer Intersection: ${STATS.currentReelId} -> ${videoId}`);
             // Don't update STATS.currentReelId here - let checkAndEnforceSkip handle it
             // to ensure proper transition logic for activeCreatorName/previousCreatorName
-            cachedCreator = null; 
             
             // Try to identify and register creator immediately on intersection
             const name = getReelAuthor(entry.target);
@@ -1160,7 +1134,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     }
 
     STATS.isSkipping = true;
-    cachedCreator = null;
     STATS.lastSkipTime = now;
     // Do not mark current reel as handled here; wait until a block is confirmed
 
@@ -1188,7 +1161,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     // Force UI update after new reel has time to load (2s) to ensure genre colors reflect new creator
     // This ensures the genre display properly resets to show which genres the NEW creator belongs to
     setTimeout(() => {
-      cachedCreator = null; // Ensure fresh creator lookup
       updateUI(); // Force immediate update to reflect new reel's creator genres
     }, 2000);
   };
@@ -1201,8 +1173,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     error: '',
     lastBlockedCreator: PERSISTENT_STATS.lastBlockedCreator || 'None',
     previousReelId: null, // v0.7.9: Tracks the ID of the reel just left to resolve its name in the HUD
-    lastSkippedCreator: '', // Prevent skip loops
-    skipAttemptCount: 0, // Track consecutive failures to skip same content
     isSkipping: false, // State lock to prevent double-skips
     authorRetryCount: 0, // Track retries for unidentified creators
     lastLoggedReelId: null, // Track last logged reel to prevent redundant HUD logs
@@ -1213,7 +1183,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
     lastMetaContext: null, // Tracks discovered metadata summary
     currentReelId: null, // Primary identity tracker for centered card (v0.6.0)
     currentVideoSrc: '', // Secondary track for media change detection
-    isLiked: false, // NEW v0.8.17: Track if reel is already liked
     isVerified: false, // v1.1.4+: Track verified status
     isFollowing: false, // NEW v0.8.17: Track if creator is followed
     alternateCreator: null, // NEW v0.8.17: Fallback name from Source 3
@@ -1636,11 +1605,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
   };
 
-  // Compatibility wrapper for full refreshes
-  const renderAllUI = () => {
-    updateUI(true);
-  };
-
   /**
    * Component: Main HUD (Identity, Genres, Activity Log)
    */
@@ -1690,8 +1654,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
         setUIDirty('main');
             // Force override locks for manual action
             STATS.isSkipping = false;
-            lastSkippedId = null;
-            cachedCreator = null;
             updateUI(true);
             
             // Find the active video to pass to the skip function
@@ -1887,8 +1849,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     }
 
     const titleText = `R.Filter ${GM_info.script.version} ✔️`;
-    const statusIcons = (STATS.isLiked ? ' 👍' : '') + 
-                        (STATS.isVerified ? ' <span style="color:#2196F3; font-weight:bold;">[Verified]</span>' : '') + 
+    const statusIcons = (STATS.isVerified ? ' <span style="color:#2196F3; font-weight:bold;">[Verified]</span>' : '') + 
                         (STATS.isFollowing ? ' <span style="color:#0f4; font-weight:bold;">[Following]</span>' : '');
 
     let displayCreator = currentCreator
@@ -2003,7 +1964,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
             const nameToRemove = target.getAttribute('data-name');
             if (STATS.managingGenre === 'Just Blocked') BLOCKED_CREATORS.delete(nameToRemove);
             else GENRE_DATA[STATS.managingGenre].creators = GENRE_DATA[STATS.managingGenre].creators.filter(c => c !== nameToRemove);
-            cachedCreator = null;
             saveFilters(); setUIDirty('manager'); setUIDirty('main'); updateUI();
           } else if (target.classList.contains('fr-meta-tag-remove')) {
             const tag = target.getAttribute('data-tag');
@@ -2571,7 +2531,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (currentUrl !== lastKnownUrl) {
       log(`URL changed: ${lastKnownUrl.substring(0, 60)} -> ${currentUrl.substring(0, 60)}`);
       lastKnownUrl = currentUrl;
-      cachedCreator = null;
       STATS.authorRetryCount = 0;
       STATS.lastMetaContext = null;
       if (STATS.activeMetadataSet) STATS.activeMetadataSet = new Set();
@@ -2583,8 +2542,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     if (activeReel && effectiveId !== 'none' && effectiveId !== STATS.currentReelId) {
       // --- 0.7.9 Identity Handoff ---
       // Capture the ID of the reel we are leaving so the HUD can look back at the registry history.
-      if (STATS.currentReelId && !['none', 'searching'].includes(STATS.currentReelId)) {
-      }
       
       const departingId = STATS.currentReelId; // Capture exactly where we are leaving from
       STATS.previousReelId = departingId;
@@ -2634,12 +2591,10 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       logReelState(effectiveId, currentName, direction);
       
       // Force immediate cache invalidation and reset for new card
-      cachedCreator = null; 
       STATS.authorRetryCount = 0;
       STATS.lastMetaContext = null;
-      
+
       // Reset v0.8.17 status flags for new reel
-      STATS.isLiked = false;
       STATS.isVerified = false;
       STATS.isFollowing = false;
       STATS.alternateCreator = null;
@@ -2654,20 +2609,19 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       updateUI();
 
       // React Sync: Force follow-up scans to catch delayed DOM updates
-      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 300);
-      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 800); 
+      setTimeout(() => { setUIDirty('main'); updateUI(); }, 300);
+      setTimeout(() => { setUIDirty('main'); updateUI(); }, 800);
     } else if (media && media.src && media.src !== STATS.currentVideoSrc) {
       // Backup Detection: Video source changed — new reel even if ID didn't change
       // This handles timeline-originated reels where the URL-based ID stays the same
       log(`Video source changed: ${STATS.currentVideoSrc?.substring(0, 40)} -> ${media.src?.substring(0, 40)}`);
       STATS.currentVideoSrc = media.src;
-      cachedCreator = null;
       STATS.authorRetryCount = 0;
       STATS.lastMetaContext = null;
       STATS.activeMetadataSet?.clear?.();
       // Force re-detection on next heartbeat
-      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 300);
-      setTimeout(() => { cachedCreator = null; setUIDirty('main'); updateUI(); }, 800);
+      setTimeout(() => { setUIDirty('main'); updateUI(); }, 300);
+      setTimeout(() => { setUIDirty('main'); updateUI(); }, 800);
       setUIDirty('main');
       updateUI();
     }
@@ -2761,16 +2715,32 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
 
   // --- Additional MutationObserver for lazy loading detection ---
   // Observe childList changes to catch dynamically inserted content
-  let lazyLoadThrottle = false;
   const lazyLoadObserver = new MutationObserver((mutations) => {
     // Incremental scan logic
     const activeReel = getActiveReel();
-    if (!activeReel || !STATS.currentReelId) return;
+    if (!activeReel) return;
 
     const newNodes = [];
+    let hasReelElements = false;
     mutations.forEach(m => m.addedNodes.forEach(node => {
-        if (node.nodeType === Node.ELEMENT_NODE && activeReel.contains(node)) newNodes.push(node);
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        // Collect nodes that are inside the active reel container
+        if (activeReel.contains(node)) newNodes.push(node);
+        // Also detect reel-specific elements in ANY new node (container may have been replaced)
+        if (!hasReelElements) {
+          const label = node.getAttribute?.('aria-label') || '';
+          if (label.match(/^(Reel|Video)\s+(by|from)/i) || label === 'See Owner Profile' ||
+              node.querySelector?.('[aria-label^="Reel by"], [aria-label*="Video by"], [aria-label^="Reel from"], [aria-label="See Owner Profile"]')) {
+            hasReelElements = true;
+          }
+        }
     }));
+
+    // When reel-specific elements appear, the container is now ready — force identity re-detection
+    if (hasReelElements) {
+      log('LazyLoadObserver: Reel-specific elements detected, forcing identity re-check');
+      setUIDirty('main');
+    }
 
     if (newNodes.length > 0) {
         const result = findReelMetaContext(activeReel, newNodes);
