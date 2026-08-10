@@ -537,9 +537,6 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   let cachedCreator = null;
   let lastCachedId = null;
   const getCachedCreator = () => {
-    // Don't attempt detection while URL has ?s=single_unit — DOM has stale timeline content
-    if (isTimelineOriginated()) return null;
-
     const currentId = STATS.currentReelId;
 
     // Invalidate if ID changed or is null
@@ -1454,10 +1451,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
   const isReelContainerReady = (container) => {
     if (!container) return false;
 
-    // If URL still has ?s=single_unit, Facebook is transitioning from timeline to reel.
-    // The DOM has stale timeline content — wait for the clean /reel/ID URL.
-    if (isTimelineOriginated()) return false;
-
     // Must have media (video/audio) — baseline for any reel
     const hasMedia = container.querySelector('video, audio');
     if (!hasMedia) return false;
@@ -1672,9 +1665,8 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
    */
   const renderMainHUD = () => {
     // v0.8.4 Fix: Prioritize Registry for CURR display to avoid blindness on blocked reels
-    // v1.2.1: Skip registry during ?s=single_unit — it has stale timeline data
     const entry = SESSION_REEL_REGISTRY.get(STATS.currentReelId);
-    const currentCreator = STATS.isSkipping ? null : (isTimelineOriginated() ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator()));
+    const currentCreator = STATS.isSkipping ? null : (entry?.name && entry.name !== 'Unknown' ? entry.name : getCachedCreator());
 
     let ui = document.getElementById('fr-ncf-overlay');
 
@@ -2643,16 +2635,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (currentName === 'Searching...' && getReelId(activeReel) === effectiveId && isReelContainerReady(activeReel)) {
           currentName = getReelAuthor(activeReel) || 'Searching...';
           if (currentName !== 'Searching...') log(`Identity resolved [dom]: ${effectiveId} -> ${currentName}`);
-      }
-
-      // Stale name detection: if CURR matches LAST for a different reel ID, it's likely wrong
-      const departingName = departingId ? SESSION_REEL_REGISTRY.get(departingId)?.name : null;
-      if (currentName !== 'Searching...' && departingName && currentName === departingName && effectiveId !== departingId) {
-        log(`Stale name detected: "${currentName}" matches previous reel — forcing rescan`);
-        currentName = 'Searching...';
-        // Clear sources that returned the stale name
-        if (registryName) SESSION_REEL_REGISTRY.delete(effectiveId);
-        if (networkName) CREATOR_DATA_MAP.delete(effectiveId);
       }
 
       updateReelRegistry(effectiveId, currentName);
