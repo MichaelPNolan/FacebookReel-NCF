@@ -534,6 +534,7 @@ const UI_STYLES = `.fr-ncf-hud{position:fixed;background:rgba(15,15,15,.95);colo
   })();
 
   // --- Creator Detection: No caching, detect fresh each time ---
+  let cachedCreator = null; // Kept for compatibility with existing references
   const getCachedCreator = () => {
     return getCurrentCreatorFromDOM();
   };
@@ -2571,7 +2572,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       log(`URL changed: ${lastKnownUrl.substring(0, 60)} -> ${currentUrl.substring(0, 60)}`);
       lastKnownUrl = currentUrl;
       cachedCreator = null;
-      lastCachedId = null;
       STATS.authorRetryCount = 0;
       STATS.lastMetaContext = null;
       if (STATS.activeMetadataSet) STATS.activeMetadataSet = new Set();
