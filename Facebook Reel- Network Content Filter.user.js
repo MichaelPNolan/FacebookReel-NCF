@@ -1430,8 +1430,6 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       // Reject UI labels, actions, system text
       if (/^(actions for|see owner|hide post|shared with|video player|leave a|send this|play |change |settings|previous|next items|like:|react|comment|subscribe|search reel|view story)/i.test(lower)) return false;
       if (['follow', 'following', 'suggested', 'sponsored', 'profile picture', 'log in', 'subscribe', 'view story'].some(n => lower === n)) return false;
-      // Must contain at least one letter
-      if (!/[a-zA-Z]/.test(s)) return false;
       return true;
     };
 
@@ -1469,7 +1467,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
       if (tag !== 'A' && tag !== 'SVG' && tag !== 'IMG') continue;
       const raw = (el.getAttribute('aria-label') || '').trim();
       const label = cleanCreatorName(raw);
-      if (!label || !isPlausibleCreatorName(label) || label.length > 60 || !/^[A-Z]/.test(label)) continue;
+      if (!label || !isPlausibleCreatorName(label) || label.length > 60) continue;
       if (postAuthor && label === postAuthor) continue;
       return label;
     }
@@ -1496,7 +1494,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     // 3. Possessive pattern: "[Name]'s Reel" or "[Name]'s Video"
     for (const el of allAria) {
       const label = el.getAttribute('aria-label') || '';
-      const possessiveMatch = label.match(/^([A-Z][\w\s.'-]+?)'?s\s+(Reel|Video|Post)\b/i);
+      const possessiveMatch = label.match(/^(\p{L}[\p{L}\p{N}\s.'\-]+?)'?s\s+(Reel|Video|Post)/iu);
       if (possessiveMatch) {
         const name = possessiveMatch[1].trim();
         if (isPlausibleCreatorName(name)) return name;
@@ -1870,7 +1868,7 @@ All ${STATS.harvestedTexts.length} discovered texts available in browser console
     const displayMetaRaw = STATS.lastMetaContext || (STATS.authorRetryCount > 0 ? 'Searching...' : 'None yet');
     const displayMetaHtml = (displayMetaRaw === 'Searching...' || displayMetaRaw === 'None yet') ? displayMetaRaw : 
       String(displayMetaRaw).replace(/&(?!amp;|lt;|gt;|quot;|#\d+;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/(#\w[\w-]*)/g, '<span style="color:#ff7a00;">$1</span>').replace(/\n/g, '<br>');
+      .replace(/(#\p{L}[\p{L}\p{N}_-]*)/gu, '<span style="color:#ff7a00;">$1</span>').replace(/\n/g, '<br>');
 
     let genreHtml = `<div style="margin-top:2px; display:flex; align-items:center; gap:6px;" class="fr-genre-container">
       <strong style="font-size:13px;">GENRES:</strong>
